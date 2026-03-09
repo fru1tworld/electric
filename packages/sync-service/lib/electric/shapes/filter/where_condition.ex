@@ -275,7 +275,6 @@ defmodule Electric.Shapes.Filter.WhereCondition do
       fn ->
         for {shape_id, where} <- other_shapes,
             shape = Filter.get_shape(filter, shape_id),
-            not is_nil(shape),
             WhereClause.includes_record?(where, record, refs_fun.(shape)),
             into: MapSet.new() do
           shape_id
