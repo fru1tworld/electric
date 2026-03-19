@@ -44,8 +44,8 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     }
   end
 
-  @spec handle_event(Steady.t() | Buffering.t(), term()) ::
-          {[output()], Steady.t() | Buffering.t()}
+  @spec handle_event(StateMachine.t(), term()) ::
+          {[output()], StateMachine.t()}
   def handle_event(state, event), do: StateMachine.handle_event(state, event)
 
   @spec normalize_global_lsn(Electric.Postgres.Lsn.t() | non_neg_integer()) ::
@@ -148,7 +148,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> then(&{tag_structure, &1})
   end
 
-  @spec drain_queue(Steady.t(), [output()]) :: {[output()], Steady.t() | Buffering.t()}
+  @spec drain_queue(Steady.t(), [output()]) :: {[output()], StateMachine.t()}
   def drain_queue(%Steady{} = state, outputs \\ []) do
     case MoveQueue.pop_next(state.queue) do
       nil ->
@@ -228,7 +228,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     end
   end
 
-  @spec convert_transaction(Transaction.t(), Steady.t() | Buffering.t(), map()) :: [
+  @spec convert_transaction(Transaction.t(), StateMachine.t(), map()) :: [
           Changes.change()
         ]
   def convert_transaction(%Transaction{changes: changes}, %{shape: shape} = state, views) do
@@ -244,7 +244,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> mark_last_change()
   end
 
-  @spec validate_dependency_handle!(Steady.t() | Buffering.t(), term()) :: :ok
+  @spec validate_dependency_handle!(StateMachine.t(), term()) :: :ok
   def validate_dependency_handle!(%{dependency_handle_to_ref: mapping}, dep_handle) do
     unless Map.has_key?(mapping, dep_handle) do
       raise ArgumentError,
@@ -255,7 +255,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     :ok
   end
 
-  @spec make_move_out_control_message(Steady.t() | Buffering.t(), non_neg_integer(), [
+  @spec make_move_out_control_message(StateMachine.t(), non_neg_integer(), [
           move_value()
         ]) ::
           move_out_control()

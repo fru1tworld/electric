@@ -149,7 +149,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
     maybe_buffer_boundary_from_lsn(state, state.latest_seen_lsn)
   end
 
-  @spec maybe_splice(t()) :: {[Subqueries.output()], Steady.t() | t()}
+  @spec maybe_splice(t()) :: {[Subqueries.output()], Subqueries.StateMachine.t()}
   def maybe_splice(%__MODULE__{} = state) do
     if ready_to_splice?(state) do
       {pre_txns, post_txns} =
