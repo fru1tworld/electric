@@ -124,7 +124,7 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
     next_state =
       state
       |> Subqueries.maybe_buffer_boundary_from_txn(txn)
-      |> Map.update!(:buffered_txns, &(&1 ++ [txn]))
+      |> Map.update!(:buffered_txns, &[txn | &1])
 
     Subqueries.maybe_splice(next_state)
   end

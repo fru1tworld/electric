@@ -231,7 +231,8 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @spec maybe_splice(Buffering.t()) :: {[output()], Steady.t() | Buffering.t()}
   def maybe_splice(%Buffering{} = state) do
     if ready_to_splice?(state) do
-      {pre_txns, post_txns} = Enum.split(state.buffered_txns, state.boundary_txn_count)
+      {pre_txns, post_txns} =
+        state.buffered_txns |> Enum.reverse() |> Enum.split(state.boundary_txn_count)
 
       move_in_broadcast =
         DnfPlan.make_move_in_broadcast(
@@ -301,10 +302,9 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   def maybe_buffer_boundary_from_snapshot(%Buffering{snapshot: nil} = state), do: state
 
   def maybe_buffer_boundary_from_snapshot(%Buffering{} = state) do
-    case Enum.find_index(
-           state.buffered_txns,
-           &(not Transaction.visible_in_snapshot?(&1, state.snapshot))
-         ) do
+    case state.buffered_txns
+         |> Enum.reverse()
+         |> Enum.find_index(&(not Transaction.visible_in_snapshot?(&1, state.snapshot))) do
       nil -> state
       index -> %{state | boundary_txn_count: index}
     end
