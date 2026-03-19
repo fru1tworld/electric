@@ -4,6 +4,7 @@ defmodule Electric.Shapes.ShapeTest do
   alias Electric.Replication.Changes.{NewRecord, DeletedRecord, UpdatedRecord}
   alias Electric.Replication.Eval.Parser
   alias Electric.Replication.Changes
+  alias Electric.Shapes.DnfPlan
   alias Electric.Shapes.Shape
 
   @where Parser.parse_and_validate_expression!("value ILIKE '%matches%'",
@@ -294,6 +295,109 @@ defmodule Electric.Shapes.ShapeTest do
       assert Shape.convert_change(shape, update_to_new_record, extra_refs: extra_refs) == [
                Changes.convert_update(update_to_new_record, to: :new_record)
              ]
+    end
+
+    test "uses DNF metadata for streamed changes when a subquery is combined with OR" do
+      where =
+        Parser.parse_and_validate_expression!(
+          "parent_id IN (SELECT id FROM parent WHERE include_parent = true) OR include_child = true",
+          refs: %{
+            ["parent_id"] => :int4,
+            ["include_child"] => :bool,
+            ["$sublink", "0"] => {:array, :int4}
+          },
+          sublink_queries: %{0 => "SELECT id FROM parent WHERE include_parent = true"}
+        )
+
+      shape = %Shape{
+        root_table: {"public", "child"},
+        root_table_id: @relation_id,
+        where: where,
+        selected_columns: ["id", "parent_id", "include_child"],
+        explicitly_selected_columns: ["id", "parent_id", "include_child"],
+        shape_dependencies: [
+          %Shape{
+            root_table: {"public", "parent"},
+            root_table_id: 2,
+            selected_columns: ["id"],
+            explicitly_selected_columns: ["id"]
+          }
+        ]
+      }
+
+      {:ok, dnf_plan} = DnfPlan.compile(shape)
+
+      [converted] =
+        Shape.convert_change(
+          shape,
+          %NewRecord{
+            relation: {"public", "child"},
+            record: %{"id" => "1", "parent_id" => "1", "include_child" => "true"}
+          },
+          stack_id: "test_stack",
+          shape_handle: "test_handle",
+          extra_refs:
+            {%{["$sublink", "0"] => MapSet.new()}, %{["$sublink", "0"] => MapSet.new()}},
+          dnf_plan: dnf_plan
+        )
+
+      subquery_tag =
+        :crypto.hash(:md5, "test_stack" <> "test_handle" <> "v:1")
+        |> Base.encode16(case: :lower)
+
+      assert converted.move_tags == [subquery_tag <> "/", "/1"]
+      assert converted.active_conditions == [false, true]
+    end
+
+    test "keeps updates when only active_conditions change after column filtering" do
+      where =
+        Parser.parse_and_validate_expression!(
+          "parent_id IN (SELECT id FROM parent WHERE include_parent = true) OR include_child = true",
+          refs: %{
+            ["parent_id"] => :int4,
+            ["include_child"] => :bool,
+            ["$sublink", "0"] => {:array, :int4}
+          },
+          sublink_queries: %{0 => "SELECT id FROM parent WHERE include_parent = true"}
+        )
+
+      shape = %Shape{
+        root_table: {"public", "child"},
+        root_table_id: @relation_id,
+        where: where,
+        selected_columns: ["id"],
+        explicitly_selected_columns: ["id"],
+        shape_dependencies: [
+          %Shape{
+            root_table: {"public", "parent"},
+            root_table_id: 2,
+            selected_columns: ["id"],
+            explicitly_selected_columns: ["id"]
+          }
+        ]
+      }
+
+      {:ok, dnf_plan} = DnfPlan.compile(shape)
+
+      [converted] =
+        Shape.convert_change(
+          shape,
+          %UpdatedRecord{
+            relation: {"public", "child"},
+            old_record: %{"id" => "1", "parent_id" => "1", "include_child" => "true"},
+            record: %{"id" => "1", "parent_id" => "1", "include_child" => "true"}
+          },
+          stack_id: "test_stack",
+          shape_handle: "test_handle",
+          extra_refs:
+            {%{["$sublink", "0"] => MapSet.new([1])}, %{["$sublink", "0"] => MapSet.new()}},
+          dnf_plan: dnf_plan
+        )
+
+      assert converted.old_record == %{"id" => "1"}
+      assert converted.record == %{"id" => "1"}
+      assert converted.active_conditions == [false, true]
+      assert converted.removed_move_tags == []
     end
 
     test "correctly converts updates to deleted records with subqueries if the referenced set has changed" do
@@ -608,6 +712,37 @@ defmodule Electric.Shapes.ShapeTest do
                    {%{["$sublink", "0"] => MapSet.new([2])},
                     %{["$sublink", "0"] => MapSet.new([2])}}
                )
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS accounts (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, account_id INT REFERENCES accounts(id), active BOOLEAN NOT NULL DEFAULT false)"
+         ]
+    test "deduplicates identical subqueries onto one dependency", %{inspector: inspector} do
+      assert {:ok,
+              %Shape{
+                where: where,
+                shape_dependencies: [
+                  %Shape{
+                    root_table: {"public", "accounts"},
+                    where: %{query: "id > 5"}
+                  }
+                ],
+                subquery_comparison_expressions: comparison_expressions
+              }} =
+               Shape.new("users",
+                 inspector: inspector,
+                 where:
+                   "(active = true OR account_id IN (SELECT id FROM accounts WHERE id > 5)) AND account_id IN (SELECT id FROM accounts WHERE id > 5)"
+               )
+
+      assert where.used_refs == %{
+               ["active"] => :bool,
+               ["account_id"] => :int4,
+               ["$sublink", "0"] => {:array, :int4}
+             }
+
+      assert Map.keys(comparison_expressions) == [["$sublink", "0"]]
     end
 
     @tag with_sql: [

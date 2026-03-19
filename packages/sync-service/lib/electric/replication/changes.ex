@@ -189,7 +189,7 @@ defmodule Electric.Replication.Changes do
       :key,
       last?: false,
       move_tags: [],
-      active_conditions: nil
+      active_conditions: []
     ]
 
     @type t() :: %__MODULE__{
@@ -199,7 +199,7 @@ defmodule Electric.Replication.Changes do
             key: String.t() | nil,
             last?: boolean(),
             move_tags: [Changes.tag()],
-            active_conditions: [boolean()] | nil
+            active_conditions: [boolean()]
           }
   end
 
@@ -215,7 +215,7 @@ defmodule Electric.Replication.Changes do
       removed_move_tags: [],
       changed_columns: MapSet.new(),
       last?: false,
-      active_conditions: nil
+      active_conditions: []
     ]
 
     @type t() :: %__MODULE__{
@@ -229,7 +229,7 @@ defmodule Electric.Replication.Changes do
             removed_move_tags: [Changes.tag()],
             changed_columns: MapSet.t(),
             last?: boolean(),
-            active_conditions: [boolean()] | nil
+            active_conditions: [boolean()]
           }
 
     def new(attrs) do
@@ -272,7 +272,7 @@ defmodule Electric.Replication.Changes do
       :key,
       move_tags: [],
       last?: false,
-      active_conditions: nil
+      active_conditions: []
     ]
 
     @type t() :: %__MODULE__{
@@ -282,7 +282,7 @@ defmodule Electric.Replication.Changes do
             key: String.t() | nil,
             move_tags: [Changes.tag()],
             last?: boolean(),
-            active_conditions: [boolean()] | nil
+            active_conditions: [boolean()]
           }
   end
 

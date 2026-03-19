@@ -1,7 +1,7 @@
 defmodule Electric.Shapes.QueryingTest do
   use Support.TransactionCase, async: true
 
-  alias Electric.Shapes.Shape.SubqueryMoves
+  alias Electric.Shapes.DnfPlan
   alias Electric.Postgres.Inspector.DirectInspector
   alias Electric.Shapes.Shape
   alias Electric.Shapes.Querying
@@ -348,10 +348,63 @@ defmodule Electric.Shapes.QueryingTest do
         )
 
       assert [
-               %{value: %{value: "10", parent_id: "1"}, headers: %{tags: [^tag1]}},
-               %{value: %{value: "20", parent_id: nil}, headers: %{tags: [^tag_null]}},
-               %{value: %{value: "30", parent_id: "2"}, headers: %{tags: [^tag2]}}
+               %{
+                 value: %{value: "10", parent_id: "1"},
+                 headers: %{
+                   tags: [^tag1 <> "/", "/1"],
+                   active_conditions: [true, false]
+                 }
+               },
+               %{
+                 value: %{value: "20", parent_id: nil},
+                 headers: %{
+                   tags: [^tag_null <> "/", "/1"],
+                   active_conditions: [false, true]
+                 }
+               },
+               %{
+                 value: %{value: "30", parent_id: "2"},
+                 headers: %{
+                   tags: [^tag2 <> "/", "/1"],
+                   active_conditions: [true, false]
+                 }
+               }
              ] = result
+    end
+
+    test "if shape has a negated subquery, computes DNF tags and active conditions", %{
+      db_conn: conn
+    } do
+      for statement <- [
+            "CREATE TABLE parent (id SERIAL PRIMARY KEY, excluded BOOLEAN NOT NULL DEFAULT FALSE)",
+            "CREATE TABLE child (id SERIAL PRIMARY KEY, value INTEGER, parent_id INTEGER REFERENCES parent(id))",
+            "INSERT INTO parent (excluded) VALUES (false), (true)",
+            "INSERT INTO child (value, parent_id) VALUES (10, 1), (20, 2)"
+          ],
+          do: Postgrex.query!(conn, statement)
+
+      shape =
+        Shape.new!("child",
+          where: "parent_id NOT IN (SELECT id FROM parent WHERE excluded = true)",
+          inspector: {DirectInspector, conn}
+        )
+
+      tag1 =
+        :crypto.hash(:md5, "dummy-stack-id" <> "dummy-shape-handle" <> "v:1")
+        |> Base.encode16(case: :lower)
+
+      assert [
+               %{
+                 value: %{value: "10", parent_id: "1"},
+                 headers: %{
+                   tags: [^tag1],
+                   active_conditions: [true]
+                 }
+               }
+             ] =
+               decode_stream(
+                 Querying.stream_initial_data(conn, "dummy-stack-id", "dummy-shape-handle", shape)
+               )
     end
 
     test "if shape has a subquery, tags the results (with composite keys)", %{db_conn: conn} do
@@ -438,7 +491,7 @@ defmodule Electric.Shapes.QueryingTest do
     end
   end
 
-  describe "query_move_in/5 with SubqueryMoves.move_in_where_clause/3" do
+  describe "query_move_in/5 with DnfPlan.move_in_where_clause/5" do
     test "builds the correct query which executes", %{db_conn: conn} do
       for statement <- [
             "CREATE TABLE parent (id SERIAL PRIMARY KEY, value INTEGER)",
@@ -455,13 +508,16 @@ defmodule Electric.Shapes.QueryingTest do
         )
         |> fill_handles()
 
-      move_in_values = ["1", "2"]
+      {:ok, dnf_plan} = DnfPlan.compile(shape)
+      move_in_values = [1, 2]
 
       assert {where, params} =
-               SubqueryMoves.move_in_where_clause(
-                 shape,
-                 hd(shape.shape_dependencies_handles),
-                 move_in_values
+               DnfPlan.move_in_where_clause(
+                 dnf_plan,
+                 0,
+                 move_in_values,
+                 %{["$sublink", "0"] => MapSet.new()},
+                 shape.where.used_refs
                )
 
       tag1 =
@@ -503,13 +559,16 @@ defmodule Electric.Shapes.QueryingTest do
         )
         |> fill_handles()
 
-      move_in_values = [{"1", "1"}, {"2", "2"}]
+      {:ok, dnf_plan} = DnfPlan.compile(shape)
+      move_in_values = [{1, 1}, {2, 2}]
 
       assert {where, params} =
-               SubqueryMoves.move_in_where_clause(
-                 shape,
-                 hd(shape.shape_dependencies_handles),
-                 move_in_values
+               DnfPlan.move_in_where_clause(
+                 dnf_plan,
+                 0,
+                 move_in_values,
+                 %{["$sublink", "0"] => MapSet.new()},
+                 shape.where.used_refs
                )
 
       tag1 =
