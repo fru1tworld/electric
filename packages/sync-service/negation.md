@@ -17,7 +17,7 @@ broadcasts, move-in splice flow, and DNF `active_conditions` model.
 Most of the DNF work is already in place:
 
 - `Electric.Shapes.DnfPlan` already preserves per-position negation metadata.
-- `Shape.convert_change/3` already uses `DnfPlan.project_row/6`, which can
+- `Shape.convert_change/3` already uses `DnfPlan.get_row_metadata/6`, which can
   evaluate negated positions from a concrete subquery view map.
 - the materializer already handles position-aware `move-in` / `move-out`
   broadcasts by flipping `active_conditions[pos]`.
@@ -51,7 +51,7 @@ Keep `views` as the actual dependency view, not the outer shape's
 
 That matters because:
 
-- `DnfPlan.project_row/6` expects actual dependency results in `extra_refs`
+- `DnfPlan.get_row_metadata/6` expects actual dependency results in `extra_refs`
 - move-in query rows must be returned with `active_conditions` computed against
   the actual post-move dependency view
 - streamed transactions before/after the splice boundary must keep using the
@@ -80,7 +80,7 @@ Delete the remaining "negation means unsupported" branches:
 At that point, negated shapes will enter the same runtime as positive ones.
 
 `Shape.convert_change/3` should not need special negation work beyond this,
-because it already goes through `DnfPlan.project_row/6`.
+because it already goes through `DnfPlan.get_row_metadata/6`.
 
 ### 2. Teach `DnfPlan` About Dependency Polarity
 
