@@ -1,8 +1,12 @@
 defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
   @moduledoc false
 
+  alias Electric.Postgres.Lsn
+  alias Electric.Replication.Changes.Transaction
+  alias Electric.Shapes.Consumer.Subqueries
   alias Electric.Shapes.Consumer.Subqueries.MoveQueue
   alias Electric.Shapes.Consumer.Subqueries.Steady
+  alias Electric.Shapes.DnfPlan
 
   @enforce_keys [
     :shape,
@@ -41,16 +45,16 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
           shape_handle: String.t(),
           dnf_plan: Electric.Shapes.DnfPlan.t(),
           trigger_dep_index: non_neg_integer(),
-          move_in_values: [Electric.Shapes.Consumer.Subqueries.move_value()],
+          move_in_values: [Subqueries.move_value()],
           views_before_move: %{[String.t()] => MapSet.t()},
           views_after_move: %{[String.t()] => MapSet.t()},
           dependency_handle_to_ref: %{String.t() => {non_neg_integer(), [String.t()]}},
           snapshot: {term(), term(), [term()]} | nil,
           move_in_rows: [term()] | nil,
-          move_in_lsn: Electric.Postgres.Lsn.t() | nil,
-          latest_seen_lsn: Electric.Postgres.Lsn.t() | nil,
+          move_in_lsn: Lsn.t() | nil,
+          latest_seen_lsn: Lsn.t() | nil,
           boundary_txn_count: non_neg_integer() | nil,
-          buffered_txns: [Electric.Replication.Changes.Transaction.t()],
+          buffered_txns: [Transaction.t()],
           queue: MoveQueue.t(),
           query_started?: boolean()
         }
@@ -59,7 +63,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
           Steady.t(),
           non_neg_integer(),
           [String.t()],
-          [Electric.Shapes.Consumer.Subqueries.move_value()],
+          [Subqueries.move_value()],
           MoveQueue.t(),
           :move_in | :move_out
         ) :: t()
@@ -93,6 +97,111 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
     }
   end
 
+  @spec maybe_buffer_boundary_from_txn(t(), Transaction.t()) :: t()
+  def maybe_buffer_boundary_from_txn(%__MODULE__{boundary_txn_count: boundary} = state, _txn)
+      when not is_nil(boundary),
+      do: state
+
+  def maybe_buffer_boundary_from_txn(%__MODULE__{snapshot: nil} = state, _txn), do: state
+
+  def maybe_buffer_boundary_from_txn(%__MODULE__{} = state, %Transaction{} = txn) do
+    if Transaction.visible_in_snapshot?(txn, state.snapshot) do
+      state
+    else
+      %{state | boundary_txn_count: length(state.buffered_txns)}
+    end
+  end
+
+  @spec maybe_buffer_boundary_from_snapshot(t()) :: t()
+  def maybe_buffer_boundary_from_snapshot(%__MODULE__{boundary_txn_count: boundary} = state)
+      when not is_nil(boundary),
+      do: state
+
+  def maybe_buffer_boundary_from_snapshot(%__MODULE__{snapshot: nil} = state), do: state
+
+  def maybe_buffer_boundary_from_snapshot(%__MODULE__{} = state) do
+    case state.buffered_txns
+         |> Enum.reverse()
+         |> Enum.find_index(&(not Transaction.visible_in_snapshot?(&1, state.snapshot))) do
+      nil -> state
+      index -> %{state | boundary_txn_count: index}
+    end
+  end
+
+  @spec maybe_buffer_boundary_from_lsn(t(), Lsn.t()) :: t()
+  def maybe_buffer_boundary_from_lsn(%__MODULE__{boundary_txn_count: boundary} = state, _lsn)
+      when not is_nil(boundary),
+      do: state
+
+  def maybe_buffer_boundary_from_lsn(%__MODULE__{move_in_lsn: nil} = state, _lsn), do: state
+
+  def maybe_buffer_boundary_from_lsn(%__MODULE__{} = state, %Lsn{} = lsn) do
+    case Lsn.compare(lsn, state.move_in_lsn) do
+      :lt -> state
+      _ -> %{state | boundary_txn_count: length(state.buffered_txns)}
+    end
+  end
+
+  @spec maybe_buffer_boundary_from_seen_lsn(t()) :: t()
+  def maybe_buffer_boundary_from_seen_lsn(%__MODULE__{latest_seen_lsn: nil} = state), do: state
+
+  def maybe_buffer_boundary_from_seen_lsn(%__MODULE__{} = state) do
+    maybe_buffer_boundary_from_lsn(state, state.latest_seen_lsn)
+  end
+
+  @spec maybe_splice(t()) :: {[Subqueries.output()], Steady.t() | t()}
+  def maybe_splice(%__MODULE__{} = state) do
+    if ready_to_splice?(state) do
+      {pre_txns, post_txns} =
+        state.buffered_txns |> Enum.reverse() |> Enum.split(state.boundary_txn_count)
+
+      move_in_broadcast =
+        DnfPlan.make_move_in_broadcast(
+          state.dnf_plan,
+          state.trigger_dep_index,
+          state.move_in_values,
+          state.stack_id,
+          state.shape_handle
+        )
+
+      outputs =
+        Enum.flat_map(
+          pre_txns,
+          &Subqueries.convert_transaction(&1, state, state.views_before_move)
+        ) ++
+          [move_in_broadcast] ++
+          state.move_in_rows ++
+          Enum.flat_map(
+            post_txns,
+            &Subqueries.convert_transaction(&1, state, state.views_after_move)
+          )
+
+      state
+      |> to_steady_state()
+      |> Subqueries.drain_queue(outputs)
+    else
+      {[], state}
+    end
+  end
+
+  defp ready_to_splice?(%__MODULE__{} = state) do
+    not is_nil(state.snapshot) and not is_nil(state.move_in_rows) and
+      not is_nil(state.boundary_txn_count)
+  end
+
+  defp to_steady_state(%__MODULE__{} = state) do
+    %Steady{
+      shape: state.shape,
+      stack_id: state.stack_id,
+      shape_handle: state.shape_handle,
+      dnf_plan: state.dnf_plan,
+      views: state.views_after_move,
+      dependency_handle_to_ref: state.dependency_handle_to_ref,
+      latest_seen_lsn: state.latest_seen_lsn,
+      queue: state.queue
+    }
+  end
+
   defp apply_dependency_move(subquery_view, move_in_values, :move_in) do
     add_move_in_values(subquery_view, move_in_values)
   end
@@ -118,15 +227,16 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
   for: Electric.Shapes.Consumer.Subqueries.Buffering do
   alias Electric.Replication.Changes.Transaction
   alias Electric.Shapes.Consumer.Subqueries
+  alias Electric.Shapes.Consumer.Subqueries.Buffering
   alias Electric.Shapes.Consumer.Subqueries.MoveQueue
 
   def handle_event(state, %Transaction{} = txn) do
     next_state =
       state
-      |> Subqueries.maybe_buffer_boundary_from_txn(txn)
+      |> Buffering.maybe_buffer_boundary_from_txn(txn)
       |> Map.update!(:buffered_txns, &[txn | &1])
 
-    Subqueries.maybe_splice(next_state)
+    Buffering.maybe_splice(next_state)
   end
 
   def handle_event(state, {:global_last_seen_lsn, lsn}) do
@@ -134,8 +244,8 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
 
     state
     |> Map.put(:latest_seen_lsn, lsn)
-    |> Subqueries.maybe_buffer_boundary_from_lsn(lsn)
-    |> Subqueries.maybe_splice()
+    |> Buffering.maybe_buffer_boundary_from_lsn(lsn)
+    |> Buffering.maybe_splice()
   end
 
   def handle_event(state, {:materializer_changes, dep_handle, payload}) do
@@ -159,8 +269,8 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
   def handle_event(state, {:pg_snapshot_known, snapshot}) do
     state
     |> Map.put(:snapshot, snapshot)
-    |> Subqueries.maybe_buffer_boundary_from_snapshot()
-    |> Subqueries.maybe_splice()
+    |> Buffering.maybe_buffer_boundary_from_snapshot()
+    |> Buffering.maybe_splice()
   end
 
   def handle_event(%{move_in_rows: rows}, {:query_move_in_complete, _new_rows, _move_in_lsn})
@@ -173,7 +283,7 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
     state
     |> Map.put(:move_in_rows, rows)
     |> Map.put(:move_in_lsn, move_in_lsn)
-    |> Subqueries.maybe_buffer_boundary_from_seen_lsn()
-    |> Subqueries.maybe_splice()
+    |> Buffering.maybe_buffer_boundary_from_seen_lsn()
+    |> Buffering.maybe_splice()
   end
 end

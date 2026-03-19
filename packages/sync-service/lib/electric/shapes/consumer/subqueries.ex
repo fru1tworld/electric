@@ -228,41 +228,6 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     end
   end
 
-  @spec maybe_splice(Buffering.t()) :: {[output()], Steady.t() | Buffering.t()}
-  def maybe_splice(%Buffering{} = state) do
-    if ready_to_splice?(state) do
-      {pre_txns, post_txns} =
-        state.buffered_txns |> Enum.reverse() |> Enum.split(state.boundary_txn_count)
-
-      move_in_broadcast =
-        DnfPlan.make_move_in_broadcast(
-          state.dnf_plan,
-          state.trigger_dep_index,
-          state.move_in_values,
-          state.stack_id,
-          state.shape_handle
-        )
-
-      outputs =
-        Enum.flat_map(
-          pre_txns,
-          &convert_transaction(&1, state, state.views_before_move)
-        ) ++
-          [move_in_broadcast] ++
-          state.move_in_rows ++
-          Enum.flat_map(
-            post_txns,
-            &convert_transaction(&1, state, state.views_after_move)
-          )
-
-      state
-      |> to_steady_state()
-      |> drain_queue(outputs)
-    else
-      {[], state}
-    end
-  end
-
   @spec convert_transaction(Transaction.t(), Steady.t() | Buffering.t(), map()) :: [
           Changes.change()
         ]
@@ -277,58 +242,6 @@ defmodule Electric.Shapes.Consumer.Subqueries do
       )
     end)
     |> mark_last_change()
-  end
-
-  @spec maybe_buffer_boundary_from_txn(Buffering.t(), Transaction.t()) :: Buffering.t()
-  def maybe_buffer_boundary_from_txn(%Buffering{boundary_txn_count: boundary} = state, _txn)
-      when not is_nil(boundary),
-      do: state
-
-  def maybe_buffer_boundary_from_txn(%Buffering{snapshot: nil} = state, _txn), do: state
-
-  def maybe_buffer_boundary_from_txn(%Buffering{} = state, %Transaction{} = txn) do
-    if Transaction.visible_in_snapshot?(txn, state.snapshot) do
-      state
-    else
-      %{state | boundary_txn_count: length(state.buffered_txns)}
-    end
-  end
-
-  @spec maybe_buffer_boundary_from_snapshot(Buffering.t()) :: Buffering.t()
-  def maybe_buffer_boundary_from_snapshot(%Buffering{boundary_txn_count: boundary} = state)
-      when not is_nil(boundary),
-      do: state
-
-  def maybe_buffer_boundary_from_snapshot(%Buffering{snapshot: nil} = state), do: state
-
-  def maybe_buffer_boundary_from_snapshot(%Buffering{} = state) do
-    case state.buffered_txns
-         |> Enum.reverse()
-         |> Enum.find_index(&(not Transaction.visible_in_snapshot?(&1, state.snapshot))) do
-      nil -> state
-      index -> %{state | boundary_txn_count: index}
-    end
-  end
-
-  @spec maybe_buffer_boundary_from_lsn(Buffering.t(), Lsn.t()) :: Buffering.t()
-  def maybe_buffer_boundary_from_lsn(%Buffering{boundary_txn_count: boundary} = state, _lsn)
-      when not is_nil(boundary),
-      do: state
-
-  def maybe_buffer_boundary_from_lsn(%Buffering{move_in_lsn: nil} = state, _lsn), do: state
-
-  def maybe_buffer_boundary_from_lsn(%Buffering{} = state, %Lsn{} = lsn) do
-    case Lsn.compare(lsn, state.move_in_lsn) do
-      :lt -> state
-      _ -> %{state | boundary_txn_count: length(state.buffered_txns)}
-    end
-  end
-
-  @spec maybe_buffer_boundary_from_seen_lsn(Buffering.t()) :: Buffering.t()
-  def maybe_buffer_boundary_from_seen_lsn(%Buffering{latest_seen_lsn: nil} = state), do: state
-
-  def maybe_buffer_boundary_from_seen_lsn(%Buffering{} = state) do
-    maybe_buffer_boundary_from_lsn(state, state.latest_seen_lsn)
   end
 
   @spec validate_dependency_handle!(Steady.t() | Buffering.t(), term()) :: :ok
@@ -393,24 +306,6 @@ defmodule Electric.Shapes.Consumer.Subqueries do
       {_handle, {_idx, ref}} -> ref
       nil -> raise ArgumentError, "no dependency found for index #{dep_index}"
     end
-  end
-
-  defp to_steady_state(%Buffering{} = state) do
-    %Steady{
-      shape: state.shape,
-      stack_id: state.stack_id,
-      shape_handle: state.shape_handle,
-      dnf_plan: state.dnf_plan,
-      views: state.views_after_move,
-      dependency_handle_to_ref: state.dependency_handle_to_ref,
-      latest_seen_lsn: state.latest_seen_lsn,
-      queue: state.queue
-    }
-  end
-
-  defp ready_to_splice?(%Buffering{} = state) do
-    not is_nil(state.snapshot) and not is_nil(state.move_in_rows) and
-      not is_nil(state.boundary_txn_count)
   end
 
   defp mark_last_change([]), do: []
