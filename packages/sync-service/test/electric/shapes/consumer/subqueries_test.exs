@@ -23,21 +23,21 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
   test "converts steady transactions against the current subquery view" do
     state = new_state(subquery_view: MapSet.new([1]))
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         txn(50, [child_insert("1", "1"), child_insert("2", "2")])
       )
 
     assert %Steady{} = state
-    assert [%Changes.NewRecord{record: %{"id" => "1"}, last?: true}] = changes
+    assert [store: [%Changes.NewRecord{record: %{"id" => "1"}, last?: true}]] = actions
   end
 
   test "negated subquery turns dependency move-in into an outer move-out" do
     state = new_negated_state()
     dep_handle = dep_handle(state)
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
@@ -47,13 +47,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             %{
-               headers: %{
-                 event: "move-out",
-                 patterns: [%{pos: 0, value: _value}]
+             store: [
+               %{
+                 headers: %{
+                   event: "move-out",
+                   patterns: [%{pos: 0, value: _value}]
+                 }
                }
-             }
-           ] = changes
+             ]
+           ] = actions
   end
 
   test "negated subquery turns dependency move-out into a buffered outer move-in" do
@@ -82,15 +84,17 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
 
     assert %Steady{views: %{["$sublink", "0"] => view}} = state
     assert view == MapSet.new()
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}}
+             ]
+           ] = actions
   end
 
   test "splices buffered transactions around the snapshot visibility boundary" do
@@ -111,7 +115,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     query_row = child_insert("99", "1")
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(state, {:query_move_in_complete, [query_row], lsn(10)})
 
     assert %Steady{views: views} = state
@@ -119,10 +123,12 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "splices move-in query rows between emitted pre and post boundary changes" do
@@ -139,7 +145,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
     {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "2")]))
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "2")], lsn(10)}
@@ -150,11 +156,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1, 2])
 
     assert [
-             %Changes.NewRecord{record: %{"id" => "10"}},
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-           ] = changes
+             store: [
+               %Changes.NewRecord{record: %{"id" => "10"}},
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "splices updates that become a delete before the boundary and an insert after it" do
@@ -177,7 +185,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "2")], lsn(10)}
@@ -188,11 +196,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1, 2])
 
     assert [
-             %Changes.DeletedRecord{old_record: %{"id" => "10"}},
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-           ] = changes
+             store: [
+               %Changes.DeletedRecord{old_record: %{"id" => "10"}},
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "uses lsn updates to splice at the current buffer tail" do
@@ -214,14 +224,14 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
-    assert [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}] =
-             changes
+    assert [store: [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}]] =
+             actions
   end
 
   test "splices buffered inserts, updates, and deletes around an lsn boundary" do
@@ -262,19 +272,21 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         ])
       )
 
-    {changes, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
+    {actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "11"}},
-             %Changes.UpdatedRecord{record: %{"id" => "21"}},
-             %Changes.DeletedRecord{old_record: %{"id" => "31"}, last?: true}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "11"}},
+               %Changes.UpdatedRecord{record: %{"id" => "21"}},
+               %Changes.DeletedRecord{old_record: %{"id" => "31"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "keeps the transaction splice boundary when a later lsn update arrives" do
@@ -293,7 +305,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     {[], state} = Subqueries.handle_event(state, txn(160, [child_insert("12", "1")]))
     {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
@@ -304,11 +316,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "11"}},
-             %Changes.NewRecord{record: %{"id" => "12"}, last?: true}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "11"}},
+               %Changes.NewRecord{record: %{"id" => "12"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "keeps the lsn splice boundary when the snapshot later reveals invisible txns" do
@@ -331,18 +345,20 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
     {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
 
-    {changes, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %Changes.NewRecord{record: %{"id" => "10"}},
-             %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %Changes.NewRecord{record: %{"id" => "10"}},
+               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
+             ]
+           ] = actions
   end
 
   test "waits for an lsn update even when the move-in query completes with an empty buffer" do
@@ -365,14 +381,14 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     assert %Buffering{} = state
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
-    assert [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}] =
-             changes
+    assert [store: [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}]] =
+             actions
   end
 
   test "uses an lsn update that arrived before the move-in query completed" do
@@ -388,7 +404,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
     {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
@@ -398,8 +414,8 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
-    assert [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}] =
-             changes
+    assert [store: [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}]] =
+             actions
   end
 
   test "uses an lsn update that was already seen before the move-in started" do
@@ -416,7 +432,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
 
-    {changes, state} =
+    {actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
@@ -426,8 +442,8 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
-    assert [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}] =
-             changes
+    assert [store: [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}]] =
+             actions
   end
 
   test "defers queued move outs until after splice and starts the next move in" do
@@ -454,7 +470,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
 
     assert %Buffering{
              move_in_values: [{2, "2"}],
@@ -466,10 +482,12 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert views_after[["$sublink", "0"]] == MapSet.new([2])
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
+             ]
+           ] = actions
   end
 
   test "applies a queued move out for the active move-in value after splice" do
@@ -496,17 +514,19 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new()
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
+             ]
+           ] = actions
   end
 
   test "batches consecutive move ins into a single active move in" do
@@ -559,14 +579,14 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new([1])
 
-    assert [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}] =
-             changes
+    assert [store: [%{headers: %{event: "move-in"}}, %Changes.NewRecord{record: %{"id" => "99"}}]] =
+             actions
   end
 
   test "merges queued move outs into a single control message after splice" do
@@ -599,17 +619,19 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
       )
 
-    {changes, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
+    {actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(10))
 
     assert %Steady{views: views} = state
     view = views[["$sublink", "0"]]
     assert view == MapSet.new()
 
     assert [
-             %{headers: %{event: "move-in"}},
-             %Changes.NewRecord{record: %{"id" => "99"}},
-             %{headers: %{event: "move-out", patterns: patterns}}
-           ] = changes
+             store: [
+               %{headers: %{event: "move-in"}},
+               %Changes.NewRecord{record: %{"id" => "99"}},
+               %{headers: %{event: "move-out", patterns: patterns}}
+             ]
+           ] = actions
 
     assert length(patterns) == 2
   end

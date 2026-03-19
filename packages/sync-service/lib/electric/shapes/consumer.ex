@@ -1011,18 +1011,32 @@ defmodule Electric.Shapes.Consumer do
 
   defp apply_subquery_event(state, event, opts \\ []) do
     previous_subquery_state = state.subquery_state
-    {outputs, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
+    {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
     state = %{state | subquery_state: subquery_state}
     state = maybe_start_move_in_query(state, previous_subquery_state)
 
-    case append_subquery_outputs(state, outputs, event, previous_subquery_state, opts) do
-      {state, nil, 0, 0} ->
-        {state, nil, 0, 0}
+    {state, notification, num_changes, total_size} =
+      Enum.reduce(actions, {state, nil, 0, 0}, fn
+        {:store, outputs}, {state, _notification, num_changes, total_size} ->
+          case append_subquery_outputs(state, outputs, opts) do
+            {state, nil, 0, 0} ->
+              {state, nil, num_changes, total_size}
 
-      {state, range, num_changes, total_size} ->
-        {state, {range, state.latest_offset}, num_changes, total_size}
-    end
+            {state, range, new_changes, new_size} ->
+              {state, {range, state.latest_offset}, num_changes + new_changes,
+               total_size + new_size}
+          end
+      end)
+
+    latest_offset =
+      case notification do
+        nil -> nil
+        {_range, offset} -> offset
+      end
+
+    state = finalize_subquery_flush_tracking(state, event, previous_subquery_state, latest_offset)
+    {state, notification, num_changes, total_size}
   end
 
   defp maybe_start_move_in_query(
@@ -1044,12 +1058,7 @@ defmodule Electric.Shapes.Consumer do
   defp should_start_move_in_query?(%Buffering{query_started?: false}), do: true
   defp should_start_move_in_query?(_), do: false
 
-  defp append_subquery_outputs(state, [], event, previous_subquery_state, _opts) do
-    state = finalize_subquery_flush_tracking(state, event, previous_subquery_state, nil)
-    {state, nil, 0, 0}
-  end
-
-  defp append_subquery_outputs(state, outputs, event, previous_subquery_state, opts) do
+  defp append_subquery_outputs(state, outputs, opts) do
     outputs = insert_move_in_snapshot_end(outputs)
     previous_offset = state.latest_offset
 
@@ -1087,10 +1096,11 @@ defmodule Electric.Shapes.Consumer do
         end
       end)
 
-    state =
-      finalize_subquery_flush_tracking(state, event, previous_subquery_state, latest_offset)
-
-    {state, {previous_offset, latest_offset}, num_changes, total_size}
+    if num_changes == 0 do
+      {state, nil, 0, 0}
+    else
+      {state, {previous_offset, latest_offset}, num_changes, total_size}
+    end
   end
 
   defp append_control_message_output(state, size, count, control_message) do

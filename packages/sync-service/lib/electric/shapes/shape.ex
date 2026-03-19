@@ -708,7 +708,8 @@ defmodule Electric.Shapes.Shape do
             |> put_row_metadata(new_metadata)
           ]
 
-        {false, false} -> []
+        {false, false} ->
+          []
       end
 
     converted_changes
@@ -734,10 +735,10 @@ defmodule Electric.Shapes.Shape do
          refs,
          opts
        ) do
-    {:ok,
-     WhereClause.includes_record?(where, record, refs),
+    {:ok, WhereClause.includes_record?(where, record, refs),
      %{
-       move_tags: make_tags_from_pattern(tag_structure, record, opts[:stack_id], opts[:shape_handle]),
+       move_tags:
+         make_tags_from_pattern(tag_structure, record, opts[:stack_id], opts[:shape_handle]),
        active_conditions: make_active_conditions(tag_structure)
      }}
   end

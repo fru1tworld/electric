@@ -24,6 +24,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @type queue_op() :: {:move_in, move_value()} | {:move_out, move_value()}
   @type move_out_control() :: %{headers: %{event: String.t(), patterns: [map()]}}
   @type output() :: Changes.change() | move_out_control() | QueryRow.t()
+  @type action() :: {:store, [output()]}
 
   def value_prefix, do: @value_prefix
   def null_sentinel, do: @null_sentinel
@@ -45,8 +46,13 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   end
 
   @spec handle_event(StateMachine.t(), term()) ::
-          {[output()], StateMachine.t()}
-  def handle_event(state, event), do: StateMachine.handle_event(state, event)
+          {[action()], StateMachine.t()}
+  def handle_event(state, event) do
+    {outputs, state} = StateMachine.handle_event(state, event)
+
+    actions = if outputs == [], do: [], else: [{:store, outputs}]
+    {actions, state}
+  end
 
   @spec normalize_global_lsn(Electric.Postgres.Lsn.t() | non_neg_integer()) ::
           Electric.Postgres.Lsn.t()
