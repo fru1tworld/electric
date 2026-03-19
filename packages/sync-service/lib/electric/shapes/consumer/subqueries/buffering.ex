@@ -178,7 +178,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
 
       state
       |> to_steady_state()
-      |> Subqueries.drain_queue(outputs)
+      |> Steady.drain_queue(outputs)
     else
       {[], state}
     end

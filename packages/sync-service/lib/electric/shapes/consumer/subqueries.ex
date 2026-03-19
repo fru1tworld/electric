@@ -148,86 +148,6 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> then(&{tag_structure, &1})
   end
 
-  @spec drain_queue(Steady.t(), [output()]) :: {[output()], StateMachine.t()}
-  def drain_queue(%Steady{} = state, outputs \\ []) do
-    case MoveQueue.pop_next(state.queue) do
-      nil ->
-        {outputs, state}
-
-      {{:move_out, dep_index, move_out_values}, queue} ->
-        subquery_ref = dep_ref_for_index(state, dep_index)
-        effect = DnfPlan.effect_for_dependency_move(state.dnf_plan, dep_index, :move_out)
-
-        case effect do
-          :move_out ->
-            next_state = %{
-              state
-              | queue: queue,
-                views:
-                  Map.update!(state.views, subquery_ref, &remove_move_values(&1, move_out_values))
-            }
-
-            broadcast =
-              DnfPlan.make_move_out_broadcast(
-                state.dnf_plan,
-                dep_index,
-                move_out_values,
-                state.stack_id,
-                state.shape_handle
-              )
-
-            drain_queue(next_state, outputs ++ [broadcast])
-
-          :move_in ->
-            {outputs,
-             Buffering.from_steady(
-               state,
-               dep_index,
-               subquery_ref,
-               move_out_values,
-               queue,
-               :move_out
-             )}
-        end
-
-      {{:move_in, dep_index, move_in_values}, queue} ->
-        subquery_ref = dep_ref_for_index(state, dep_index)
-        effect = DnfPlan.effect_for_dependency_move(state.dnf_plan, dep_index, :move_in)
-
-        case effect do
-          :move_in ->
-            {outputs,
-             Buffering.from_steady(
-               state,
-               dep_index,
-               subquery_ref,
-               move_in_values,
-               queue,
-               :move_in
-             )}
-
-          :move_out ->
-            next_state = %{
-              state
-              | queue: queue,
-                views:
-                  Map.update!(state.views, subquery_ref, &add_move_values(&1, move_in_values))
-            }
-
-            broadcast =
-              DnfPlan.make_move_out_broadcast(
-                state.dnf_plan,
-                dep_index,
-                move_in_values,
-                state.stack_id,
-                state.shape_handle
-              )
-
-            drain_queue(next_state, outputs ++ [broadcast])
-        end
-    end
-  end
-
   @spec convert_transaction(Transaction.t(), StateMachine.t(), map()) :: [
           Changes.change()
         ]
@@ -297,34 +217,11 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> Base.encode16(case: :lower)
   end
 
-  @doc """
-  Returns the subquery ref path for a given dependency index, looking it up
-  via the dependency_handle_to_ref mapping.
-  """
-  def dep_ref_for_index(%{dependency_handle_to_ref: mapping}, dep_index) do
-    case Enum.find(mapping, fn {_handle, {idx, _ref}} -> idx == dep_index end) do
-      {_handle, {_idx, ref}} -> ref
-      nil -> raise ArgumentError, "no dependency found for index #{dep_index}"
-    end
-  end
-
   defp mark_last_change([]), do: []
 
   defp mark_last_change(changes) do
     {last, rest} = List.pop_at(changes, -1)
     rest ++ [%{last | last?: true}]
-  end
-
-  defp remove_move_values(subquery_view, move_values) do
-    Enum.reduce(move_values, subquery_view, fn {value, _original_value}, view ->
-      MapSet.delete(view, value)
-    end)
-  end
-
-  defp add_move_values(subquery_view, move_values) do
-    Enum.reduce(move_values, subquery_view, fn {value, _original_value}, view ->
-      MapSet.put(view, value)
-    end)
   end
 
   defp fetch_opt!(opts, key) do
