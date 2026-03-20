@@ -1014,19 +1014,22 @@ defmodule Electric.Shapes.Consumer do
     {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
     state = %{state | subquery_state: subquery_state}
-    state = maybe_start_move_in_query(state, previous_subquery_state)
 
     {state, notification, num_changes, total_size} =
       Enum.reduce(actions, {state, nil, 0, 0}, fn
-        {:store, outputs}, {state, _notification, num_changes, total_size} ->
+        {:store, outputs}, {state, notification, num_changes, total_size} ->
           case append_subquery_outputs(state, outputs, opts) do
             {state, nil, 0, 0} ->
-              {state, nil, num_changes, total_size}
+              {state, notification, num_changes, total_size}
 
             {state, range, new_changes, new_size} ->
               {state, {range, state.latest_offset}, num_changes + new_changes,
                total_size + new_size}
           end
+
+        :start_move_in_query, {state, notification, num_changes, total_size} ->
+          start_move_in_query(state)
+          {state, notification, num_changes, total_size}
       end)
 
     latest_offset =
@@ -1039,24 +1042,10 @@ defmodule Electric.Shapes.Consumer do
     {state, notification, num_changes, total_size}
   end
 
-  defp maybe_start_move_in_query(
-         %{subquery_state: %Buffering{} = buffering_state} = state,
-         _previous_subquery_state
-       ) do
-    if should_start_move_in_query?(buffering_state) do
-      Electric.ProcessRegistry.name(state.stack_id, Electric.StackTaskSupervisor)
-      |> Subqueries.query_move_in_async(state, buffering_state, self())
-
-      %{state | subquery_state: %{buffering_state | query_started?: true}}
-    else
-      state
-    end
+  defp start_move_in_query(%{subquery_state: %Buffering{} = buffering_state} = state) do
+    Electric.ProcessRegistry.name(state.stack_id, Electric.StackTaskSupervisor)
+    |> Subqueries.query_move_in_async(state, buffering_state, self())
   end
-
-  defp maybe_start_move_in_query(state, _previous_subquery_state), do: state
-
-  defp should_start_move_in_query?(%Buffering{query_started?: false}), do: true
-  defp should_start_move_in_query?(_), do: false
 
   defp append_subquery_outputs(state, outputs, opts) do
     outputs = insert_move_in_snapshot_end(outputs)

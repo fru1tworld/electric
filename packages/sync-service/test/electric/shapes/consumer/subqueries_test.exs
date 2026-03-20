@@ -62,7 +62,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_negated_state(subquery_view: MapSet.new([1]))
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [], move_out: [{1, "1"}]}}
@@ -76,9 +76,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert before_view == MapSet.new([1])
     assert after_view == MapSet.new()
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
@@ -101,7 +101,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
@@ -109,9 +109,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     assert %Buffering{} = state
 
-    {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
-    {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {_actions, state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
 
     query_row = child_insert("99", "1")
 
@@ -135,15 +135,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state(subquery_view: MapSet.new([1]))
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
-    {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "2")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {_actions, state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "2")]))
 
     {actions, state} =
       Subqueries.handle_event(
@@ -169,7 +169,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state(subquery_view: MapSet.new([1]))
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: []}}
@@ -177,13 +177,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
 
     # Before the splice we still evaluate against the old view {1}, so moving
     # from parent 1 to parent 2 means the row leaves the shape and becomes a delete.
-    {[], state} = Subqueries.handle_event(state, txn(50, [child_update("10", "1", "2")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(50, [child_update("10", "1", "2")]))
 
     # After the splice we evaluate against the new view {1, 2}, so moving from
     # parent 3 to parent 2 means the row enters the shape and becomes a new record.
-    {[], state} = Subqueries.handle_event(state, txn(150, [child_update("11", "3", "2")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(150, [child_update("11", "3", "2")]))
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
 
     {actions, state} =
       Subqueries.handle_event(
@@ -209,16 +209,16 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, txn(120, [child_insert("10", "1")]))
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
+    {_actions, state} = Subqueries.handle_event(state, txn(120, [child_insert("10", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
@@ -238,13 +238,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         txn(120, [
@@ -254,15 +254,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
         ])
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
       )
 
-    {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {_actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         txn(150, [
@@ -293,17 +293,17 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
-    {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
-    {[], state} = Subqueries.handle_event(state, txn(160, [child_insert("12", "1")]))
-    {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {_actions, state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
+    {_actions, state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(160, [child_insert("12", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
     {actions, state} =
       Subqueries.handle_event(
@@ -329,21 +329,21 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
       )
 
-    {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
-    {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
-    {[], state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {_actions, state} = Subqueries.handle_event(state, txn(50, [child_insert("10", "1")]))
+    {_actions, state} = Subqueries.handle_event(state, txn(150, [child_insert("11", "1")]))
 
     {actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 150, []}})
 
@@ -365,15 +365,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
@@ -395,14 +395,14 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
-    {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
+    {_actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
     {actions, state} =
       Subqueries.handle_event(
@@ -422,15 +422,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
+    {_actions, state} = Subqueries.handle_event(state, global_last_seen_lsn(20))
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 300, []}})
 
     {actions, state} =
       Subqueries.handle_event(
@@ -450,21 +450,21 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: [{1, "1"}]}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
@@ -482,11 +482,13 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert views_after[["$sublink", "0"]] == MapSet.new([2])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
-             ]
+             {:store,
+              [
+                %{headers: %{event: "move-in"}},
+                %Changes.NewRecord{record: %{"id" => "99"}},
+                %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
+              ]},
+             :start_move_in_query
            ] = actions
   end
 
@@ -494,21 +496,21 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [], move_out: [{1, "1"}]}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
@@ -533,7 +535,7 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}, {2, "2"}], move_out: []}}
@@ -553,27 +555,27 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state()
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [], move_out: [{2, "2"}]}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
@@ -593,27 +595,27 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     state = new_state(subquery_view: MapSet.new([2]))
     dep_handle = dep_handle(state)
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [], move_out: [{1, "1"}]}}
       )
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:materializer_changes, dep_handle, %{move_in: [], move_out: [{2, "2"}]}}
       )
 
-    {[], state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
+    {_actions, state} = Subqueries.handle_event(state, {:pg_snapshot_known, {100, 200, []}})
 
-    {[], state} =
+    {_actions, state} =
       Subqueries.handle_event(
         state,
         {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
