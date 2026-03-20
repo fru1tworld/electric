@@ -326,8 +326,7 @@ defmodule Support.OracleHarness.WhereClauseGenerator do
   # (expr OR expr) AND (expr OR expr) — each expr is a subquery or atomic
   defp or_branches_and_composition do
     bind(
-      {subquery_or_atomic(), subquery_or_atomic(),
-       subquery_or_atomic(), subquery_or_atomic()},
+      {subquery_or_atomic(), subquery_or_atomic(), subquery_or_atomic(), subquery_or_atomic()},
       fn {{s1, _}, {s2, _}, {s3, _}, {s4, _}} ->
         constant({"(#{s1} OR #{s2}) AND (#{s3} OR #{s4})", true})
       end
@@ -365,5 +364,4 @@ defmodule Support.OracleHarness.WhereClauseGenerator do
       {1, or_composition(depth - 1)}
     ])
   end
-
 end
