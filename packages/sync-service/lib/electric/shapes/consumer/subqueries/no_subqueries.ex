@@ -53,7 +53,7 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
         {[], state}
 
       changes ->
-        {mark_last_change(changes), state}
+        {[{:store, mark_last_change(changes)}], state}
     end
   end
 

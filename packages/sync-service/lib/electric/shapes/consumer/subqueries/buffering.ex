@@ -149,7 +149,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
     maybe_buffer_boundary_from_lsn(state, state.latest_seen_lsn)
   end
 
-  @spec maybe_splice(t()) :: {[Subqueries.output()], Subqueries.StateMachine.t()}
+  @spec maybe_splice(t()) :: {[Subqueries.sm_action()], Subqueries.StateMachine.t()}
   def maybe_splice(%__MODULE__{} = state) do
     if ready_to_splice?(state) do
       {pre_txns, post_txns} =
@@ -164,26 +164,30 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
           state.shape_handle
         )
 
-      outputs =
-        Enum.flat_map(
-          pre_txns,
-          &Subqueries.convert_transaction(&1, state, state.views_before_move)
-        ) ++
-          [move_in_broadcast] ++
-          state.move_in_rows ++
-          [snapshot_end_control_message()] ++
-          Enum.flat_map(
-            post_txns,
-            &Subqueries.convert_transaction(&1, state, state.views_after_move)
-          )
+      actions =
+        store_action(pre_txns, state, state.views_before_move) ++
+          [{:control, move_in_broadcast}] ++
+          store_rows_action(state.move_in_rows) ++
+          [{:control, snapshot_end_control_message()}] ++
+          store_action(post_txns, state, state.views_after_move)
 
       state
       |> to_steady_state()
-      |> Steady.drain_queue(outputs)
+      |> Steady.drain_queue(actions)
     else
       {[], state}
     end
   end
+
+  defp store_action(txns, state, views) do
+    case Enum.flat_map(txns, &Subqueries.convert_transaction(&1, state, views)) do
+      [] -> []
+      changes -> [{:store, changes}]
+    end
+  end
+
+  defp store_rows_action([]), do: []
+  defp store_rows_action(rows), do: [{:store, rows}]
 
   defp ready_to_splice?(%__MODULE__{} = state) do
     not is_nil(state.snapshot) and not is_nil(state.move_in_rows) and

@@ -30,11 +30,12 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
           queue: MoveQueue.t()
         }
 
-  @spec drain_queue(t(), [Subqueries.output()]) :: {[Subqueries.output()], StateMachine.t()}
-  def drain_queue(%__MODULE__{} = state, outputs \\ []) do
+  @spec drain_queue(t(), [Subqueries.sm_action()]) ::
+          {[Subqueries.sm_action()], StateMachine.t()}
+  def drain_queue(%__MODULE__{} = state, actions \\ []) do
     case MoveQueue.pop_next(state.queue) do
       nil ->
-        {outputs, state}
+        {actions, state}
 
       {{:move_out, dep_index, move_out_values}, queue} ->
         subquery_ref = dep_ref_for_index(state, dep_index)
@@ -58,10 +59,10 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
                 state.shape_handle
               )
 
-            drain_queue(next_state, outputs ++ [broadcast])
+            drain_queue(next_state, actions ++ [{:control, broadcast}])
 
           :move_in ->
-            {outputs,
+            {actions,
              Buffering.from_steady(
                state,
                dep_index,
@@ -78,7 +79,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
 
         case effect do
           :move_in ->
-            {outputs,
+            {actions,
              Buffering.from_steady(
                state,
                dep_index,
@@ -105,7 +106,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
                 state.shape_handle
               )
 
-            drain_queue(next_state, outputs ++ [broadcast])
+            drain_queue(next_state, actions ++ [{:control, broadcast}])
         end
     end
   end
@@ -138,7 +139,10 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
   alias Electric.Shapes.Consumer.Subqueries.Steady
 
   def handle_event(state, %Transaction{} = txn) do
-    {Subqueries.convert_transaction(txn, state, state.views), state}
+    case Subqueries.convert_transaction(txn, state, state.views) do
+      [] -> {[], state}
+      changes -> {[{:store, changes}], state}
+    end
   end
 
   def handle_event(state, {:global_last_seen_lsn, lsn}) do

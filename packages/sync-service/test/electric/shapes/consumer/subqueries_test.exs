@@ -49,14 +49,12 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{
-                 headers: %{
-                   event: "move-out",
-                   patterns: [%{pos: 0, value: _value}]
-                 }
+             control: %{
+               headers: %{
+                 event: "move-out",
+                 patterns: [%{pos: 0, value: _value}]
                }
-             ]
+             }
            ] = actions
   end
 
@@ -92,11 +90,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new()
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}}
            ] = actions
   end
 
@@ -126,13 +122,11 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-             ],
-             flush: nil
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "11"}, last?: true}]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -161,14 +155,12 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1, 2])
 
     assert [
-             store: [
-               %Changes.NewRecord{record: %{"id" => "10"}},
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-             ],
-             flush: nil
+             {:store, [%Changes.NewRecord{record: %{"id" => "10"}}]},
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "11"}, last?: true}]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -203,14 +195,12 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1, 2])
 
     assert [
-             store: [
-               %Changes.DeletedRecord{old_record: %{"id" => "10"}},
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-             ],
-             flush: nil
+             {:store, [%Changes.DeletedRecord{old_record: %{"id" => "10"}}]},
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "11"}, last?: true}]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -240,12 +230,10 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ],
-             flush: nil
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:flush, nil}
            ] = actions
   end
 
@@ -294,15 +282,16 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "11"}},
-               %Changes.UpdatedRecord{record: %{"id" => "21"}},
-               %Changes.DeletedRecord{old_record: %{"id" => "31"}, last?: true}
-             ],
-             flush: nil
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store,
+              [
+                %Changes.NewRecord{record: %{"id" => "11"}},
+                %Changes.UpdatedRecord{record: %{"id" => "21"}},
+                %Changes.DeletedRecord{old_record: %{"id" => "31"}, last?: true}
+              ]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -333,14 +322,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "11"}},
-               %Changes.NewRecord{record: %{"id" => "12"}, last?: true}
-             ],
-             flush: nil
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store,
+              [
+                %Changes.NewRecord{record: %{"id" => "11"}},
+                %Changes.NewRecord{record: %{"id" => "12"}, last?: true}
+              ]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -371,14 +361,15 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %Changes.NewRecord{record: %{"id" => "10"}},
-               %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
-             ],
-             flush: nil
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:store,
+              [
+                %Changes.NewRecord{record: %{"id" => "10"}},
+                %Changes.NewRecord{record: %{"id" => "11"}, last?: true}
+              ]},
+             {:flush, nil}
            ] = actions
   end
 
@@ -409,11 +400,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}}
            ] = actions
   end
 
@@ -441,11 +430,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}}
            ] = actions
   end
 
@@ -474,11 +461,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}}
            ] = actions
   end
 
@@ -518,13 +503,10 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert views_after[["$sublink", "0"]] == MapSet.new([2])
 
     assert [
-             {:store,
-              [
-                %{headers: %{event: "move-in"}},
-                %Changes.NewRecord{record: %{"id" => "99"}},
-                %{headers: %{control: "snapshot-end"}},
-                %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
-              ]},
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:control, %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}},
              :start_move_in_query
            ] = actions
   end
@@ -560,12 +542,10 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new()
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:control, %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}}
            ] = actions
   end
 
@@ -626,11 +606,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new([1])
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}}
            ] = actions
   end
 
@@ -671,12 +649,10 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert view == MapSet.new()
 
     assert [
-             store: [
-               %{headers: %{event: "move-in"}},
-               %Changes.NewRecord{record: %{"id" => "99"}},
-               %{headers: %{control: "snapshot-end"}},
-               %{headers: %{event: "move-out", patterns: patterns}}
-             ]
+             {:control, %{headers: %{event: "move-in"}}},
+             {:store, [%Changes.NewRecord{record: %{"id" => "99"}}]},
+             {:control, %{headers: %{control: "snapshot-end"}}},
+             {:control, %{headers: %{event: "move-out", patterns: patterns}}}
            ] = actions
 
     assert length(patterns) == 2

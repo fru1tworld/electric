@@ -897,28 +897,32 @@ defmodule Electric.Shapes.Consumer do
     {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
     state = %{state | subquery_state: subquery_state}
+    previous_offset = state.latest_offset
 
-    {state, notification, num_changes, total_size, _latest_written} =
-      Enum.reduce(actions, {state, nil, 0, 0, nil}, fn
-        {:store, outputs}, {state, notification, num_changes, total_size, _latest_written} ->
-          case append_subquery_outputs(state, outputs, opts) do
+    {state, num_changes, total_size, latest_written} =
+      Enum.reduce(actions, {state, 0, 0, nil}, fn
+        {:store, items}, {state, num_changes, total_size, _latest_written} ->
+          case write_items_to_log(state, items, opts) do
             {state, nil, 0, 0} ->
-              {state, notification, num_changes, total_size, nil}
+              {state, num_changes, total_size, nil}
 
-            {state, range, new_changes, new_size} ->
-              {state, {range, state.latest_offset}, num_changes + new_changes,
-               total_size + new_size, state.latest_offset}
+            {state, _range, new_changes, new_size} ->
+              {state, num_changes + new_changes, total_size + new_size, state.latest_offset}
           end
 
-        :start_move_in_query, {state, notification, num_changes, total_size, latest_written} ->
+        {:control, message}, {state, num_changes, total_size, latest_written} ->
+          {state, size, count} = append_control_message_output(state, 0, 0, message)
+          {state, num_changes + count, total_size + size, latest_written}
+
+        :start_move_in_query, {state, num_changes, total_size, latest_written} ->
           start_move_in_query(state)
-          {state, notification, num_changes, total_size, latest_written}
+          {state, num_changes, total_size, latest_written}
 
-        {:truncate, xid}, {state, _notification, _num_changes, _total_size, _latest_written} ->
+        {:truncate, xid}, {state, _num_changes, _total_size, _latest_written} ->
           state = handle_txn_with_truncate(xid, state)
-          {state, nil, 0, 0, nil}
+          {state, 0, 0, nil}
 
-        {:flush, source_offset}, {state, notification, num_changes, total_size, latest_written} ->
+        {:flush, source_offset}, {state, num_changes, total_size, latest_written} ->
           state =
             if latest_written do
               %{
@@ -930,8 +934,13 @@ defmodule Electric.Shapes.Consumer do
               consider_flushed(state, source_offset)
             end
 
-          {state, notification, num_changes, total_size, latest_written}
+          {state, num_changes, total_size, latest_written}
       end)
+
+    notification =
+      if state.latest_offset != previous_offset do
+        {{previous_offset, state.latest_offset}, state.latest_offset}
+      end
 
     {state, notification, num_changes, total_size}
   end
@@ -941,68 +950,34 @@ defmodule Electric.Shapes.Consumer do
     Subqueries.query_move_in_async(supervisor, state, state.subquery_state, self())
   end
 
-  defp append_subquery_outputs(state, outputs, opts) do
+  defp write_items_to_log(state, [], _opts), do: {state, nil, 0, 0}
+
+  defp write_items_to_log(state, items, opts) do
     previous_offset = state.latest_offset
 
-    # Accumulate log items into batches, flushing when we hit a control message.
-    # This avoids per-change writes while still handling control messages that
-    # need their own storage API call.
-    {state, total_size, num_changes, pending_lines} =
-      Enum.reduce(outputs, {state, 0, 0, []}, fn output, {state, size, count, pending} ->
-        case output do
+    {lines, total_size, state} =
+      Enum.reduce(items, {[], 0, state}, fn item, {lines, size, state} ->
+        case item do
           %QueryRow{key: key, json: json} ->
             json = IO.iodata_to_binary(json)
             offset = LogOffset.increment(state.latest_offset)
             line = {offset, key, :insert, json}
-
-            {%{state | latest_offset: offset}, size + byte_size(json), count + 1,
-             pending ++ [line]}
-
-          %{headers: %{control: _}} = control_message ->
-            state = flush_pending_lines(state, pending)
-
-            {state, size, count} =
-              append_control_message_output(state, size, count, control_message)
-
-            {state, size, count, []}
-
-          %{headers: %{event: _}} = control_message ->
-            state = flush_pending_lines(state, pending)
-
-            {state, size, count} =
-              append_control_message_output(state, size, count, control_message)
-
-            {state, size, count, []}
-
-          %Changes.TruncatedRelation{} ->
-            raise ArgumentError, "unexpected truncate emitted from subquery state machine"
+            {lines ++ [line], size + byte_size(json), %{state | latest_offset: offset}}
 
           change
           when is_struct(change, Changes.NewRecord) or
                  is_struct(change, Changes.UpdatedRecord) or
                  is_struct(change, Changes.DeletedRecord) ->
-            {lines, line_size} = change_to_log_lines(change, opts[:default_xid], state.shape)
-            last_offset = lines |> List.last() |> elem(0)
+            {new_lines, line_size} = change_to_log_lines(change, opts[:default_xid], state.shape)
+            last_offset = new_lines |> List.last() |> elem(0)
 
-            {%{state | latest_offset: last_offset}, size + line_size, count + length(lines),
-             pending ++ lines}
+            {lines ++ new_lines, size + line_size, %{state | latest_offset: last_offset}}
         end
       end)
 
-    state = flush_pending_lines(state, pending_lines)
-
-    if num_changes == 0 do
-      {state, nil, 0, 0}
-    else
-      {state, {previous_offset, state.latest_offset}, num_changes, total_size}
-    end
-  end
-
-  defp flush_pending_lines(state, []), do: state
-
-  defp flush_pending_lines(state, lines) do
     writer = ShapeCache.Storage.append_to_log!(lines, state.writer)
-    %{state | writer: writer}
+    state = %{state | writer: writer}
+    {state, {previous_offset, state.latest_offset}, length(lines), total_size}
   end
 
   defp append_control_message_output(state, size, count, control_message) do
