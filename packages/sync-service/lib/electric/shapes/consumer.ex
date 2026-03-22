@@ -5,7 +5,6 @@ defmodule Electric.Shapes.Consumer do
   alias Electric.Shapes.Consumer.PendingTxn
   alias Electric.Shapes.Consumer.State
   alias Electric.Shapes.Consumer.Subqueries
-  alias Electric.Shapes.Consumer.Subqueries.Buffering
   alias Electric.Shapes.Consumer.Subqueries.QueryRow
   alias Electric.Shapes.DnfPlan
 
@@ -930,46 +929,36 @@ defmodule Electric.Shapes.Consumer do
 
   defp handle_txn_with_subqueries(%Transaction{} = txn, state) do
     timestamp = System.monotonic_time()
-    was_buffering = match?(%Buffering{}, state.subquery_state)
 
     {state, notification, num_changes, total_size} =
       apply_subquery_event(state, txn, default_xid: txn.xid)
 
-    cond do
-      notification ->
-        :ok = notify_new_changes(state, notification)
+    if notification do
+      :ok = notify_new_changes(state, notification)
 
-        OpenTelemetry.add_span_attributes(%{
-          num_bytes: total_size,
-          actual_num_changes: num_changes
-        })
+      OpenTelemetry.add_span_attributes(%{
+        num_bytes: total_size,
+        actual_num_changes: num_changes
+      })
 
-        lag = calculate_replication_lag(txn.commit_timestamp)
-        OpenTelemetry.add_span_attributes(replication_lag: lag)
+      lag = calculate_replication_lag(txn.commit_timestamp)
+      OpenTelemetry.add_span_attributes(replication_lag: lag)
 
-        Electric.Telemetry.OpenTelemetry.execute(
-          [:electric, :storage, :transaction_stored],
-          %{
-            duration: System.monotonic_time() - timestamp,
-            bytes: total_size,
-            count: 1,
-            operations: num_changes,
-            replication_lag: lag
-          },
-          Map.new(State.telemetry_attrs(state))
-        )
+      Electric.Telemetry.OpenTelemetry.execute(
+        [:electric, :storage, :transaction_stored],
+        %{
+          duration: System.monotonic_time() - timestamp,
+          bytes: total_size,
+          count: 1,
+          operations: num_changes,
+          replication_lag: lag
+        },
+        Map.new(State.telemetry_attrs(state))
+      )
 
-        state
-
-      was_buffering or match?(%Buffering{}, state.subquery_state) ->
-        state
-
-      true ->
-        Logger.debug(fn ->
-          "No relevant changes found for #{inspect(state.shape)} in txn #{txn.xid}"
-        end)
-
-        consider_flushed(state, txn.last_log_offset)
+      state
+    else
+      state
     end
   end
 
@@ -1010,45 +999,50 @@ defmodule Electric.Shapes.Consumer do
   defp txn_conversion_extra_refs(_state), do: nil
 
   defp apply_subquery_event(state, event, opts \\ []) do
-    previous_subquery_state = state.subquery_state
     {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
     state = %{state | subquery_state: subquery_state}
 
-    {state, notification, num_changes, total_size} =
-      Enum.reduce(actions, {state, nil, 0, 0}, fn
-        {:store, outputs}, {state, notification, num_changes, total_size} ->
+    {state, notification, num_changes, total_size, _latest_written} =
+      Enum.reduce(actions, {state, nil, 0, 0, nil}, fn
+        {:store, outputs}, {state, notification, num_changes, total_size, _latest_written} ->
           case append_subquery_outputs(state, outputs, opts) do
             {state, nil, 0, 0} ->
-              {state, notification, num_changes, total_size}
+              {state, notification, num_changes, total_size, nil}
 
             {state, range, new_changes, new_size} ->
               {state, {range, state.latest_offset}, num_changes + new_changes,
-               total_size + new_size}
+               total_size + new_size, state.latest_offset}
           end
 
-        :start_move_in_query, {state, notification, num_changes, total_size} ->
+        :start_move_in_query, {state, notification, num_changes, total_size, latest_written} ->
           start_move_in_query(state)
-          {state, notification, num_changes, total_size}
+          {state, notification, num_changes, total_size, latest_written}
+
+        {:flush, source_offset}, {state, notification, num_changes, total_size, latest_written} ->
+          state =
+            if latest_written do
+              %{
+                state
+                | txn_offset_mapping:
+                    state.txn_offset_mapping ++ [{latest_written, source_offset}]
+              }
+            else
+              consider_flushed(state, source_offset)
+            end
+
+          {state, notification, num_changes, total_size, latest_written}
       end)
 
-    latest_offset =
-      case notification do
-        nil -> nil
-        {_range, offset} -> offset
-      end
-
-    state = finalize_subquery_flush_tracking(state, event, previous_subquery_state, latest_offset)
     {state, notification, num_changes, total_size}
   end
 
-  defp start_move_in_query(%{subquery_state: %Buffering{} = buffering_state} = state) do
-    Electric.ProcessRegistry.name(state.stack_id, Electric.StackTaskSupervisor)
-    |> Subqueries.query_move_in_async(state, buffering_state, self())
+  defp start_move_in_query(state) do
+    supervisor = Electric.ProcessRegistry.name(state.stack_id, Electric.StackTaskSupervisor)
+    Subqueries.query_move_in_async(supervisor, state, state.subquery_state, self())
   end
 
   defp append_subquery_outputs(state, outputs, opts) do
-    outputs = insert_move_in_snapshot_end(outputs)
     previous_offset = state.latest_offset
 
     {state, latest_offset, total_size, num_changes} =
@@ -1120,70 +1114,6 @@ defmodule Electric.Shapes.Consumer do
 
     {%{state | writer: writer, latest_offset: last_offset}, last_offset, size + size_increase,
      count + 1}
-  end
-
-  defp finalize_subquery_flush_tracking(state, event, previous_subquery_state, latest_offset) do
-    case {previous_subquery_state, state.subquery_state, event} do
-      {%Buffering{move_in_values: move_in_values}, %Buffering{move_in_values: move_in_values},
-       _event} ->
-        state
-
-      {%Buffering{} = buffering_state, _current_subquery_state, _event} ->
-        buffered_txns = buffered_txns_for_flush(buffering_state, event)
-        maybe_track_buffered_flush(state, buffered_txns, latest_offset)
-
-      {_subquery_state, _current_subquery_state, %Transaction{last_log_offset: last_log_offset}} ->
-        maybe_track_txn_flush(state, last_log_offset, latest_offset)
-
-      _ ->
-        state
-    end
-  end
-
-  defp buffered_txns_for_flush(%Buffering{buffered_txns: buffered_txns}, %Transaction{} = txn),
-    do: buffered_txns ++ [txn]
-
-  defp buffered_txns_for_flush(%Buffering{buffered_txns: buffered_txns}, _event),
-    do: buffered_txns
-
-  defp maybe_track_buffered_flush(state, [], _latest_offset), do: state
-
-  defp maybe_track_buffered_flush(state, buffered_txns, nil) do
-    buffered_txns
-    |> List.last()
-    |> then(&consider_flushed(state, &1.last_log_offset))
-  end
-
-  defp maybe_track_buffered_flush(state, buffered_txns, latest_offset) do
-    last_log_offset = buffered_txns |> List.last() |> Map.fetch!(:last_log_offset)
-
-    %{
-      state
-      | txn_offset_mapping: state.txn_offset_mapping ++ [{latest_offset, last_log_offset}]
-    }
-  end
-
-  defp insert_move_in_snapshot_end(outputs) do
-    {before_query_rows, remaining} = Enum.split_while(outputs, &(not match?(%QueryRow{}, &1)))
-
-    case Enum.split_while(remaining, &match?(%QueryRow{}, &1)) do
-      {[], _rest} ->
-        outputs
-
-      {query_rows, rest} ->
-        before_query_rows ++ query_rows ++ [snapshot_end_control_message()] ++ rest
-    end
-  end
-
-  defp snapshot_end_control_message do
-    %{headers: %{control: "snapshot-end"}}
-  end
-
-  defp maybe_track_txn_flush(state, last_log_offset, nil),
-    do: consider_flushed(state, last_log_offset)
-
-  defp maybe_track_txn_flush(state, last_log_offset, latest_offset) do
-    %{state | txn_offset_mapping: state.txn_offset_mapping ++ [{latest_offset, last_log_offset}]}
   end
 
   defp handle_txn_with_truncate(xid, state) do

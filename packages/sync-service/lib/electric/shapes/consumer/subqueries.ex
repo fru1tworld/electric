@@ -24,7 +24,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @type queue_op() :: {:move_in, move_value()} | {:move_out, move_value()}
   @type move_out_control() :: %{headers: %{event: String.t(), patterns: [map()]}}
   @type output() :: Changes.change() | move_out_control() | QueryRow.t()
-  @type action() :: {:store, [output()]} | :start_move_in_query
+  @type action() :: {:store, [output()]} | :start_move_in_query | {:flush, term()}
 
   def value_prefix, do: @value_prefix
   def null_sentinel, do: @null_sentinel
@@ -48,11 +48,41 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @spec handle_event(StateMachine.t(), term()) ::
           {[action()], StateMachine.t()}
   def handle_event(state, event) do
-    {outputs, state} = StateMachine.handle_event(state, event)
+    {outputs, new_state} = StateMachine.handle_event(state, event)
 
     actions = if outputs == [], do: [], else: [{:store, outputs}]
-    maybe_start_move_in_query(actions, state)
+    actions = actions ++ flush_actions(state, new_state, event)
+    maybe_start_move_in_query(actions, new_state)
   end
+
+  # Same Buffering state (same move_in_values before and after) → no flush needed
+  defp flush_actions(
+         %Buffering{move_in_values: move_in_values},
+         %Buffering{move_in_values: move_in_values},
+         _event
+       ),
+       do: []
+
+  # Was Buffering, now different (splice happened or new move-in) → flush based on buffered txns
+  defp flush_actions(%Buffering{} = prev_state, _new_state, event) do
+    buffered_txns =
+      case event do
+        %Transaction{} = txn -> prev_state.buffered_txns ++ [txn]
+        _ -> prev_state.buffered_txns
+      end
+
+    case buffered_txns do
+      [] -> []
+      txns -> [{:flush, txns |> List.last() |> Map.fetch!(:last_log_offset)}]
+    end
+  end
+
+  # Steady + Transaction → flush with txn offset
+  defp flush_actions(_prev_state, _new_state, %Transaction{last_log_offset: last_log_offset}),
+    do: [{:flush, last_log_offset}]
+
+  # Everything else → no flush
+  defp flush_actions(_prev_state, _new_state, _event), do: []
 
   defp maybe_start_move_in_query(actions, %Buffering{query_started?: false} = state) do
     {actions ++ [:start_move_in_query], %{state | query_started?: true}}
@@ -65,7 +95,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   def normalize_global_lsn(%Lsn{} = lsn), do: lsn
   def normalize_global_lsn(lsn) when is_integer(lsn), do: Lsn.from_integer(lsn)
 
-  @spec query_move_in_async(pid() | atom(), map(), Buffering.t(), pid()) :: :ok
+  @spec query_move_in_async(pid() | atom(), map(), StateMachine.t(), pid()) :: :ok
   def query_move_in_async(
         supervisor,
         consumer_state,

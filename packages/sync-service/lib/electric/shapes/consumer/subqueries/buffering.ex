@@ -171,6 +171,7 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
         ) ++
           [move_in_broadcast] ++
           state.move_in_rows ++
+          [snapshot_end_control_message()] ++
           Enum.flat_map(
             post_txns,
             &Subqueries.convert_transaction(&1, state, state.views_after_move)
@@ -200,6 +201,10 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
       latest_seen_lsn: state.latest_seen_lsn,
       queue: state.queue
     }
+  end
+
+  defp snapshot_end_control_message do
+    %{headers: %{control: "snapshot-end"}}
   end
 
   defp apply_dependency_move(subquery_view, move_in_values, :move_in) do
