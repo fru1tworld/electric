@@ -24,7 +24,8 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @type queue_op() :: {:move_in, move_value()} | {:move_out, move_value()}
   @type move_out_control() :: %{headers: %{event: String.t(), patterns: [map()]}}
   @type output() :: Changes.change() | move_out_control() | QueryRow.t()
-  @type action() :: {:store, [output()]} | :start_move_in_query | {:flush, term()}
+  @type action() ::
+          {:store, [output()]} | :start_move_in_query | {:flush, term()} | {:truncate, term()}
 
   def value_prefix, do: @value_prefix
   def null_sentinel, do: @null_sentinel
@@ -50,7 +51,13 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   def handle_event(state, event) do
     {outputs, new_state} = StateMachine.handle_event(state, event)
 
-    actions = if outputs == [], do: [], else: [{:store, outputs}]
+    actions =
+      case outputs do
+        [] -> []
+        [{:truncate, _xid} = truncate] -> [truncate]
+        _ -> [{:store, outputs}]
+      end
+
     actions = actions ++ flush_actions(state, new_state, event)
     maybe_start_move_in_query(actions, new_state)
   end

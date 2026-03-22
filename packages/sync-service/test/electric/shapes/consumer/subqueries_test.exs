@@ -30,7 +30,9 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
       )
 
     assert %Steady{} = state
-    assert [store: [%Changes.NewRecord{record: %{"id" => "1"}, last?: true}], flush: nil] = actions
+
+    assert [store: [%Changes.NewRecord{record: %{"id" => "1"}, last?: true}], flush: nil] =
+             actions
   end
 
   test "negated subquery turns dependency move-in into an outer move-out" do

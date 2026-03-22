@@ -5,6 +5,7 @@ defmodule Electric.Shapes.Consumer do
   alias Electric.Shapes.Consumer.PendingTxn
   alias Electric.Shapes.Consumer.State
   alias Electric.Shapes.Consumer.Subqueries
+  alias Electric.Shapes.Consumer.Subqueries.NoSubqueries
   alias Electric.Shapes.Consumer.Subqueries.QueryRow
   alias Electric.Shapes.DnfPlan
 
@@ -368,9 +369,7 @@ defmodule Electric.Shapes.Consumer do
     # Invalidate if subquery runtime was not initialized because the DNF plan
     # failed to compile. All supported subquery shapes, including negated ones,
     # should have an active subquery runtime.
-    should_invalidate? = is_nil(state.subquery_state)
-
-    if should_invalidate? do
+    if match?(%NoSubqueries{}, state.subquery_state) do
       stop_and_clean(state)
     else
       {state, notification, _num_changes, _total_size} =
@@ -532,9 +531,6 @@ defmodule Electric.Shapes.Consumer do
     )
     |> mark_for_removal()
   end
-
-  defp handle_event({:global_last_seen_lsn, _lsn}, %{subquery_state: nil} = state),
-    do: state
 
   defp handle_event({:global_last_seen_lsn, _lsn} = event, state) do
     {state, notification, _num_changes, _total_size} = apply_subquery_event(state, event)
@@ -862,72 +858,7 @@ defmodule Electric.Shapes.Consumer do
     )
   end
 
-  defp do_handle_txn(%Transaction{xid: xid, changes: changes} = txn, state) do
-    %{shape: shape, writer: writer} = state
-
-    if is_nil(state.subquery_state) do
-      case convert_txn_changes(changes, xid, state) do
-        :includes_truncate ->
-          handle_txn_with_truncate(txn.xid, state)
-
-        {[], 0} ->
-          Logger.debug(fn ->
-            "No relevant changes found for #{inspect(shape)} in txn #{txn.xid}"
-          end)
-
-          consider_flushed(state, txn.last_log_offset)
-
-        {[], 0, _} ->
-          Logger.debug(fn ->
-            "No relevant changes found for #{inspect(shape)} in txn #{txn.xid}"
-          end)
-
-          consider_flushed(state, txn.last_log_offset)
-
-        {changes, num_changes, last_log_offset} ->
-          timestamp = System.monotonic_time()
-
-          {lines, total_size} = prepare_log_entries(changes, xid, shape)
-          writer = ShapeCache.Storage.append_to_log!(lines, writer)
-
-          OpenTelemetry.add_span_attributes(%{
-            num_bytes: total_size,
-            actual_num_changes: num_changes
-          })
-
-          updated_state = %{
-            state
-            | writer: writer,
-              latest_offset: last_log_offset,
-              txn_offset_mapping:
-                state.txn_offset_mapping ++ [{last_log_offset, txn.last_log_offset}]
-          }
-
-          :ok = notify_new_changes(updated_state, changes, last_log_offset)
-
-          lag = calculate_replication_lag(txn.commit_timestamp)
-          OpenTelemetry.add_span_attributes(replication_lag: lag)
-
-          Electric.Telemetry.OpenTelemetry.execute(
-            [:electric, :storage, :transaction_stored],
-            %{
-              duration: System.monotonic_time() - timestamp,
-              bytes: total_size,
-              count: 1,
-              operations: num_changes,
-              replication_lag: lag
-            },
-            Map.new(State.telemetry_attrs(updated_state))
-          )
-
-          updated_state
-      end
-    else
-      handle_txn_with_subqueries(txn, state)
-    end
-  end
-
-  defp handle_txn_with_subqueries(%Transaction{} = txn, state) do
+  defp do_handle_txn(%Transaction{} = txn, state) do
     timestamp = System.monotonic_time()
 
     {state, notification, num_changes, total_size} =
@@ -962,42 +893,6 @@ defmodule Electric.Shapes.Consumer do
     end
   end
 
-  defp convert_txn_changes(changes, _xid, state) do
-    case convert_fragment_changes(
-           changes,
-           state.stack_id,
-           state.shape_handle,
-           state.shape,
-           txn_conversion_extra_refs(state)
-         ) do
-      :includes_truncate ->
-        :includes_truncate
-
-      {[], 0} ->
-        {[], 0, nil}
-
-      {reversed_changes, num_changes, last_log_offset} ->
-        converted_changes =
-          reversed_changes
-          |> maybe_mark_last_change(%{})
-          |> Enum.reverse()
-
-        {converted_changes, num_changes, last_log_offset}
-
-      result ->
-        result
-    end
-  end
-
-  defp txn_conversion_extra_refs(%State{shape: shape, stack_id: stack_id, subquery_state: nil}) do
-    if Shape.are_deps_filled(shape) do
-      refs = Materializer.get_all_as_refs(shape, stack_id)
-      {refs, refs}
-    end
-  end
-
-  defp txn_conversion_extra_refs(_state), do: nil
-
   defp apply_subquery_event(state, event, opts \\ []) do
     {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
@@ -1018,6 +913,10 @@ defmodule Electric.Shapes.Consumer do
         :start_move_in_query, {state, notification, num_changes, total_size, latest_written} ->
           start_move_in_query(state)
           {state, notification, num_changes, total_size, latest_written}
+
+        {:truncate, xid}, {state, _notification, _num_changes, _total_size, _latest_written} ->
+          state = handle_txn_with_truncate(xid, state)
+          {state, nil, 0, 0, nil}
 
         {:flush, source_offset}, {state, notification, num_changes, total_size, latest_written} ->
           state =
@@ -1045,45 +944,65 @@ defmodule Electric.Shapes.Consumer do
   defp append_subquery_outputs(state, outputs, opts) do
     previous_offset = state.latest_offset
 
-    {state, latest_offset, total_size, num_changes} =
-      Enum.reduce(outputs, {state, previous_offset, 0, 0}, fn output,
-                                                              {state, current_offset, size, count} ->
+    # Accumulate log items into batches, flushing when we hit a control message.
+    # This avoids per-change writes while still handling control messages that
+    # need their own storage API call.
+    {state, total_size, num_changes, pending_lines} =
+      Enum.reduce(outputs, {state, 0, 0, []}, fn output, {state, size, count, pending} ->
         case output do
           %QueryRow{key: key, json: json} ->
             json = IO.iodata_to_binary(json)
-            offset = LogOffset.increment(current_offset)
+            offset = LogOffset.increment(state.latest_offset)
+            line = {offset, key, :insert, json}
 
-            writer =
-              ShapeCache.Storage.append_to_log!([{offset, key, :insert, json}], state.writer)
-
-            {%{state | writer: writer, latest_offset: offset}, offset, size + byte_size(json),
-             count + 1}
+            {%{state | latest_offset: offset}, size + byte_size(json), count + 1,
+             pending ++ [line]}
 
           %{headers: %{control: _}} = control_message ->
-            append_control_message_output(state, size, count, control_message)
+            state = flush_pending_lines(state, pending)
+
+            {state, size, count} =
+              append_control_message_output(state, size, count, control_message)
+
+            {state, size, count, []}
 
           %{headers: %{event: _}} = control_message ->
-            append_control_message_output(state, size, count, control_message)
+            state = flush_pending_lines(state, pending)
+
+            {state, size, count} =
+              append_control_message_output(state, size, count, control_message)
+
+            {state, size, count, []}
 
           %Changes.TruncatedRelation{} ->
             raise ArgumentError, "unexpected truncate emitted from subquery state machine"
 
-          %Changes.NewRecord{} = change ->
-            append_change_output(state, size, count, change, opts[:default_xid])
+          change
+          when is_struct(change, Changes.NewRecord) or
+                 is_struct(change, Changes.UpdatedRecord) or
+                 is_struct(change, Changes.DeletedRecord) ->
+            {lines, line_size} = change_to_log_lines(change, opts[:default_xid], state.shape)
+            last_offset = lines |> List.last() |> elem(0)
 
-          %Changes.UpdatedRecord{} = change ->
-            append_change_output(state, size, count, change, opts[:default_xid])
-
-          %Changes.DeletedRecord{} = change ->
-            append_change_output(state, size, count, change, opts[:default_xid])
+            {%{state | latest_offset: last_offset}, size + line_size, count + length(lines),
+             pending ++ lines}
         end
       end)
+
+    state = flush_pending_lines(state, pending_lines)
 
     if num_changes == 0 do
       {state, nil, 0, 0}
     else
-      {state, {previous_offset, latest_offset}, num_changes, total_size}
+      {state, {previous_offset, state.latest_offset}, num_changes, total_size}
     end
+  end
+
+  defp flush_pending_lines(state, []), do: state
+
+  defp flush_pending_lines(state, lines) do
+    writer = ShapeCache.Storage.append_to_log!(lines, state.writer)
+    %{state | writer: writer}
   end
 
   defp append_control_message_output(state, size, count, control_message) do
@@ -1092,28 +1011,23 @@ defmodule Electric.Shapes.Consumer do
     {{_, offset}, writer} =
       ShapeCache.Storage.append_control_message!(encoded, state.writer)
 
-    {%{state | writer: writer, latest_offset: offset}, offset, size + byte_size(encoded),
-     count + 1}
+    {%{state | writer: writer, latest_offset: offset}, size + byte_size(encoded), count + 1}
   end
 
-  defp append_change_output(state, size, count, change, xid) do
+  defp change_to_log_lines(change, xid, shape) do
     lines =
       change
       |> LogItems.from_change(
         xid,
-        Shape.pk(state.shape, change.relation),
-        state.shape.replica
+        Shape.pk(shape, change.relation),
+        shape.replica
       )
       |> Enum.map(fn {offset, %{key: key} = log_item} ->
         {offset, key, log_item.headers.operation, Jason.encode!(log_item)}
       end)
 
-    writer = ShapeCache.Storage.append_to_log!(lines, state.writer)
-    last_offset = lines |> List.last() |> elem(0)
-    size_increase = Enum.reduce(lines, 0, fn {_, _, _, json}, acc -> acc + byte_size(json) end)
-
-    {%{state | writer: writer, latest_offset: last_offset}, last_offset, size + size_increase,
-     count + 1}
+    size = Enum.reduce(lines, 0, fn {_, _, _, json}, acc -> acc + byte_size(json) end)
+    {lines, size}
   end
 
   defp handle_txn_with_truncate(xid, state) do
@@ -1314,11 +1228,22 @@ defmodule Electric.Shapes.Consumer do
 
       _other ->
         # :no_subqueries or {:error, _} - no subquery runtime needed
-        state
+        initialize_no_subqueries(state)
     end
   end
 
-  defp initialize_subquery_runtime(state), do: state
+  defp initialize_subquery_runtime(state), do: initialize_no_subqueries(state)
+
+  defp initialize_no_subqueries(state) do
+    %{
+      state
+      | subquery_state: %NoSubqueries{
+          shape: state.shape,
+          stack_id: state.stack_id,
+          shape_handle: state.shape_handle
+        }
+    }
+  end
 
   defp all_materializers_alive?(state) do
     Enum.all?(state.shape.shape_dependencies_handles, fn shape_handle ->
