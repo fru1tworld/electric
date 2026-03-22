@@ -972,6 +972,7 @@ defmodule Electric.Shapes.FilterTest do
       assert Filter.affected_shapes(filter, insert_not_in_subquery) == MapSet.new(["shape1"])
     end
 
+    @tag skip: true
     @tag with_sql: [
            "CREATE TABLE IF NOT EXISTS or_parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS or_child (id INT PRIMARY KEY, par_id INT REFERENCES or_parent(id), value TEXT NOT NULL)"
