@@ -899,7 +899,7 @@ defmodule Electric.Shapes.Consumer do
     state = %{state | subquery_state: subquery_state}
     previous_offset = state.latest_offset
 
-    {state, num_changes, total_size, latest_written} =
+    {state, num_changes, total_size, _latest_written} =
       Enum.reduce(actions, {state, 0, 0, nil}, fn
         {:store, items}, {state, num_changes, total_size, _latest_written} ->
           case write_items_to_log(state, items, opts) do
