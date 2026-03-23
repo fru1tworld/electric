@@ -8,6 +8,7 @@ defmodule Electric.Shapes.Consumer do
   alias Electric.Shapes.Consumer.Subqueries.NoSubqueries
   alias Electric.Shapes.Consumer.Subqueries.QueryRow
   alias Electric.Shapes.DnfPlan
+  alias Electric.Shapes.Filter.SubqueryIndex
 
   import Electric.Shapes.Consumer.State, only: :macros
   require Electric.Replication.LogOffset
@@ -894,9 +895,11 @@ defmodule Electric.Shapes.Consumer do
   end
 
   defp apply_subquery_event(state, event, opts \\ []) do
+    old_subquery_state = state.subquery_state
     {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
 
     state = %{state | subquery_state: subquery_state}
+    update_subquery_index_from_state_change(state, old_subquery_state, subquery_state)
     previous_offset = state.latest_offset
 
     {state, num_changes, total_size, _latest_written} =
@@ -1188,6 +1191,9 @@ defmodule Electric.Shapes.Consumer do
             {Map.put(views, ref, view), Map.put(mapping, handle, {index, ref})}
           end)
 
+        # Seed the reverse index with initial membership
+        seed_subquery_index(state, views)
+
         %{
           state
           | subquery_state:
@@ -1219,6 +1225,107 @@ defmodule Electric.Shapes.Consumer do
         }
     }
   end
+
+  defp seed_subquery_index(state, views) do
+    case SubqueryIndex.for_stack(state.stack_id) do
+      nil ->
+        :ok
+
+      index ->
+        root_table = state.shape.root_table
+
+        for {ref, view} <- views do
+          dep_index = ref |> List.last() |> String.to_integer()
+
+          SubqueryIndex.seed_membership(
+            index,
+            state.shape_handle,
+            root_table,
+            ref,
+            dep_index,
+            view
+          )
+        end
+
+        SubqueryIndex.mark_ready(index, state.shape_handle, root_table)
+    end
+  end
+
+  # Compare old and new subquery state views and update the index accordingly.
+  # For Steady states, we diff the exact views.
+  # For Steady->Buffering transitions, we use the conservative projection
+  # (union for positive, intersection for negated).
+  # For Buffering->Steady (splice), we diff from the buffering projection
+  # to the new steady exact view.
+  defp update_subquery_index_from_state_change(state, old_state, new_state) do
+    case SubqueryIndex.for_stack(state.stack_id) do
+      nil -> :ok
+      index -> do_update_subquery_index(index, state, old_state, new_state)
+    end
+  end
+
+  defp do_update_subquery_index(index, state, old_state, new_state) do
+    old_views = get_routing_views(old_state)
+    new_views = get_routing_views(new_state)
+
+    if old_views == new_views do
+      :ok
+    else
+      root_table = state.shape.root_table
+      shape_handle = state.shape_handle
+
+      for {ref, new_view} <- new_views do
+        old_view = Map.get(old_views, ref, MapSet.new())
+        dep_index = ref |> List.last() |> String.to_integer()
+
+        added = MapSet.difference(new_view, old_view)
+        removed = MapSet.difference(old_view, new_view)
+
+        for value <- added do
+          SubqueryIndex.add_value(index, shape_handle, root_table, ref, dep_index, value)
+        end
+
+        for value <- removed do
+          SubqueryIndex.remove_value(index, shape_handle, root_table, ref, dep_index, value)
+        end
+      end
+
+      :ok
+    end
+  end
+
+  # Get the routing-relevant views from a subquery state.
+  # In steady state: exact views.
+  # In buffering: conservative projection (union for positive deps).
+  defp get_routing_views(%Subqueries.Steady{views: views}), do: views
+
+  defp get_routing_views(%Subqueries.Buffering{
+         views_before_move: before,
+         views_after_move: after_move,
+         dnf_plan: plan,
+         trigger_dep_index: trigger_dep
+       }) do
+    # For the triggering dependency, use union (conservative for positive)
+    # or intersection (conservative for negated)
+    polarity = Map.get(plan.dependency_polarities, trigger_dep, :positive)
+
+    Map.merge(before, after_move, fn ref, before_view, after_view ->
+      dep_index = ref |> List.last() |> String.to_integer()
+
+      if dep_index == trigger_dep do
+        case polarity do
+          :positive -> MapSet.union(before_view, after_view)
+          :negated -> MapSet.intersection(before_view, after_view)
+        end
+      else
+        # Non-triggering dependencies: use the current view (same in both)
+        after_view
+      end
+    end)
+  end
+
+  defp get_routing_views(%NoSubqueries{}), do: %{}
+  defp get_routing_views(_), do: %{}
 
   defp all_materializers_alive?(state) do
     Enum.all?(state.shape.shape_dependencies_handles, fn shape_handle ->

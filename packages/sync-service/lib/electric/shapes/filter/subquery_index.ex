@@ -29,10 +29,33 @@ defmodule Electric.Shapes.Filter.SubqueryIndex do
 
   @doc """
   Create a new SubqueryIndex ETS table.
+
+  The table is `:public` so that consumer processes can seed and update
+  membership entries from their own process, while the ShapeLogCollector
+  (which owns the Filter) reads candidates during event routing.
+
+  If `stack_id` is provided, the table ref is stored in persistent_term
+  so consumers can look it up via `for_stack/1`.
   """
-  @spec new() :: t()
-  def new do
-    :ets.new(:subquery_index, [:bag, :private])
+  @spec new(keyword()) :: t()
+  def new(opts \\ []) do
+    table = :ets.new(:subquery_index, [:bag, :public])
+
+    if stack_id = Keyword.get(opts, :stack_id) do
+      :persistent_term.put({__MODULE__, stack_id}, table)
+    end
+
+    table
+  end
+
+  @doc """
+  Look up the SubqueryIndex table for a stack.
+
+  Returns the table ref or `nil` if not yet initialized.
+  """
+  @spec for_stack(String.t()) :: t() | nil
+  def for_stack(stack_id) do
+    :persistent_term.get({__MODULE__, stack_id}, nil)
   end
 
   @doc """
