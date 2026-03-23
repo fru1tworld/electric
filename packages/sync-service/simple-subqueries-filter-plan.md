@@ -139,12 +139,39 @@ Touch points:
 - `lib/electric/shapes/consumer/subqueries.ex`
 - `lib/electric/shapes/consumer/subqueries/steady.ex`
 - `lib/electric/shapes/consumer/subqueries/buffering.ex`
+- new pure helper such as
+  `lib/electric/shapes/filter/subquery_index_projection.ex`
+
+Architecture note:
+
+- keep the current split where `Subqueries.handle_event/2` is pure and returns
+  actions, and `Consumer.apply_subquery_event/3` is the place that performs
+  ETS writes / async queries / log writes
+- do not have `Steady` or `Buffering` write into the reverse index directly
+- instead, add a new action shape such as `{:subquery_index, ops}` or similar,
+  and let the consumer execute those ops after applying the subquery state
+  transition
 
 Add reverse-index state to the subquery runtime:
 
 - table name or module access
 - the list of subquery positions for the outer shape
 - enough metadata to map dependency-index changes onto position updates
+- two logical projections:
+  - exact subquery views already kept in memory by the state machine
+  - a routing projection materialized into the filter index
+
+The routing projection is what should drive `Filter` candidate lookup:
+
+- in steady state, routing projection = current exact view
+- while buffering one dependency move:
+  - positive positions use `before ∪ after`
+  - negated positions use `before ∩ after` as the matched-membership set that
+    the filter subtracts from `all_negated_handles(position)`
+
+That logic is sufficiently subtle that it should live in its own pure helper
+module rather than being open-coded across `Steady`, `Buffering`, and
+`Consumer`.
 
 During `initialize_subquery_runtime/1`:
 
@@ -152,6 +179,8 @@ During `initialize_subquery_runtime/1`:
 - load the current dependency views from materializers as today
 - seed reverse-index membership rows from those views before the shape is
   treated as "ready" for indexed routing
+- seed the routing projection by diffing from an empty projection and emitting
+  reverse-index ops through the normal action path
 
 For newly created shapes:
 
@@ -168,17 +197,31 @@ For restored shapes:
 During steady-state dependency moves:
 
 - update the in-memory views exactly as today
-- mirror the same dependency delta into the reverse index immediately
+- compute the routing-projection delta in the pure helper
+- emit reverse-index ops as actions
+- let `Consumer.apply_subquery_event/3` execute those ops imperatively
 
 During buffering:
 
-- the reverse index must track whichever view image the runtime is using as the
-  current candidate source
-- the simplest rule is: when `Buffering.from_steady/6` creates
-  `views_after_move`, apply the same delta to the reverse index right there
-- that keeps the ETS state aligned with the consumer's candidate view while
-  buffered transactions are later converted against `views_before_move` and
-  `views_after_move`
+- do not think in terms of two separate filter-side evaluations
+- buffering has two subquery views, `views_before_move` and
+  `views_after_move`, but the filter should collapse them into one
+  conservative routing projection
+- the pure helper should own that derivation and emit the diff from:
+  - steady exact view -> buffering conservative projection
+  - buffering conservative projection -> next steady exact view after splice
+- queued dependency moves should continue to be modelled exactly as today in
+  the subquery state machine; the projection helper only cares about the
+  active routing image before and after each state transition
+
+For the first indexed slice:
+
+- candidate lookup can use the buffering routing projection
+- use the index to shrink the candidate set
+- do not exact-reject actively buffering shapes in `Filter`; oversending is
+  acceptable, undersending is not
+- rely on `Shape.convert_change/3` as the authoritative final filter for
+  buffered transactions
 
 Because the ETS table stores positive membership, negation needs no special
 write-path logic. Negated candidate sets are derived by complement at read
@@ -201,7 +244,8 @@ Replace the unconditional subquery union in
 
 1. `WhereCondition.affected_shapes/3`
 2. reverse-index candidates for subquery positions on the table
-3. exact verification of those candidates
+3. exact verification of steady-state candidates, with buffering candidates
+   allowed to oversend
 
 Reverse-index lookup flow:
 
@@ -213,9 +257,13 @@ Reverse-index lookup flow:
   - negated candidates from `all_negated_handles(position) - matched_handles(position)`
 - union all candidate handles across positions
 
-For the first implementation, candidate verification should be done by
-evaluating the full shape predicate for each candidate shape, not by trying to
-fold subquery lookups into the `WhereCondition` tree immediately.
+For the first implementation:
+
+- steady-state candidate verification should be done by evaluating the full
+  shape predicate for each candidate shape, not by trying to fold subquery
+  lookups into the `WhereCondition` tree immediately
+- buffering shapes should use the conservative routing projection and may
+  oversend through to `Shape.convert_change/3`
 
 That is the lowest-risk slice:
 
@@ -305,6 +353,8 @@ Also keep a conservative fallback for unsupported subquery positions:
 - if a shape's subquery test expression cannot be evaluated from a root-table
   record, leave that shape on the fallback routing path instead of partially
   indexing it
+- buffering shapes likewise may oversend through to `Shape.convert_change/3`;
+  the routing projection exists to avoid undersend, not to make buffering exact
 
 ## Suggested Test Plan
 
@@ -342,6 +392,16 @@ Extend `test/electric/shapes/consumer/subqueries_test.exs` to cover:
 - negated shapes produce the expected candidate visibility without special
   write-time polarity handling
 
+Add focused unit tests for the new projection helper, for example in
+`test/electric/shapes/filter/subquery_index_projection_test.exs`, covering:
+
+- steady exact view -> routing projection
+- steady -> buffering projection for positive positions (`before ∪ after`)
+- steady -> buffering projection for negated positions (`before ∩ after`)
+- buffering -> steady projection after splice
+- repeated positions sharing one dependency
+- emitted add/remove ops for seed, move, and teardown
+
 ### Integration tests
 
 Add or extend integration coverage for:
@@ -374,6 +434,8 @@ Add or extend integration coverage for:
 - `lib/electric/shapes/consumer/subqueries/buffering.ex`
 - `lib/electric/replication/shape_log_collector.ex`
 - new `lib/electric/shapes/filter/subquery_index.ex`
+- new `lib/electric/shapes/filter/subquery_index_projection.ex`
 - `test/electric/shapes/filter_test.exs`
 - `test/electric/shapes/consumer/subqueries_test.exs`
+- `test/electric/shapes/filter/subquery_index_projection_test.exs`
 - relevant integration tests under `test/integration/`
