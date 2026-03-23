@@ -16,7 +16,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
     views: %{},
     dependency_handle_to_ref: %{},
     latest_seen_lsn: nil,
-    queue: MoveQueue.new()
+    queue: MoveQueue.new(),
+    buffer_max_transactions: 1000
   ]
 
   @type t() :: %__MODULE__{
@@ -27,7 +28,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Steady do
           views: %{[String.t()] => MapSet.t()},
           dependency_handle_to_ref: %{String.t() => {non_neg_integer(), [String.t()]}},
           latest_seen_lsn: Electric.Postgres.Lsn.t() | nil,
-          queue: MoveQueue.t()
+          queue: MoveQueue.t(),
+          buffer_max_transactions: pos_integer()
         }
 
   @spec drain_queue(t(), [Subqueries.sm_action()]) ::

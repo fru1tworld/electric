@@ -120,7 +120,8 @@ defmodule Electric.Config do
     shape_db_synchronous:
       Electric.ShapeCache.ShapeStatus.ShapeDb.Connection.default!(:synchronous),
     shape_db_cache_size: Electric.ShapeCache.ShapeStatus.ShapeDb.Connection.default!(:cache_size),
-    exclude_spans: MapSet.new()
+    exclude_spans: MapSet.new(),
+    subquery_buffer_max_transactions: 1000
   ]
 
   @installation_id_key "electric_installation_id"

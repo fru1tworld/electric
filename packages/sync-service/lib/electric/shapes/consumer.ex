@@ -925,6 +925,13 @@ defmodule Electric.Shapes.Consumer do
           state = handle_txn_with_truncate(xid, state)
           {state, 0, 0, nil}
 
+        :shutdown, {state, _num_changes, _total_size, _latest_written} ->
+          Logger.warning(
+            "Subquery buffer overflow for #{state.shape_handle} - terminating shape"
+          )
+
+          {mark_for_removal(state), 0, 0, nil}
+
         {:flush, source_offset}, {state, num_changes, total_size, latest_written} ->
           state =
             if latest_written do
@@ -1203,7 +1210,13 @@ defmodule Electric.Shapes.Consumer do
                 shape_handle: state.shape_handle,
                 dnf_plan: dnf_plan,
                 views: views,
-                dependency_handle_to_ref: dep_handle_to_ref
+                dependency_handle_to_ref: dep_handle_to_ref,
+                buffer_max_transactions:
+                  Electric.StackConfig.lookup(
+                    state.stack_id,
+                    :subquery_buffer_max_transactions,
+                    Electric.Config.default(:subquery_buffer_max_transactions)
+                  )
               )
         }
 

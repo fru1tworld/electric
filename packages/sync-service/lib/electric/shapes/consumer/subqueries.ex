@@ -24,7 +24,10 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @type queue_op() :: {:move_in, move_value()} | {:move_out, move_value()}
   @type move_out_control() :: %{headers: %{event: String.t(), patterns: [map()]}}
   @type sm_action() ::
-          {:store, [Changes.change() | QueryRow.t()]} | {:control, map()} | {:truncate, term()}
+          {:store, [Changes.change() | QueryRow.t()]}
+          | {:control, map()}
+          | {:truncate, term()}
+          | :shutdown
   @type action() ::
           sm_action() | :start_move_in_query | {:flush, term()}
 
@@ -35,15 +38,21 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   def new(opts) when is_list(opts) or is_map(opts) do
     opts = Map.new(opts)
 
+    stack_id = fetch_opt!(opts, :stack_id)
+
     %Steady{
       shape: fetch_opt!(opts, :shape),
-      stack_id: fetch_opt!(opts, :stack_id),
+      stack_id: stack_id,
       shape_handle: fetch_opt!(opts, :shape_handle),
       dnf_plan: fetch_opt!(opts, :dnf_plan),
       views: Map.get(opts, :views, %{}),
       dependency_handle_to_ref: Map.get(opts, :dependency_handle_to_ref, %{}),
       latest_seen_lsn: Map.get(opts, :latest_seen_lsn),
-      queue: MoveQueue.new()
+      queue: MoveQueue.new(),
+      buffer_max_transactions:
+        Map.get(opts, :buffer_max_transactions,
+          Electric.Config.default(:subquery_buffer_max_transactions)
+        )
     }
   end
 

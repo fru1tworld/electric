@@ -658,6 +658,27 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     assert length(patterns) == 2
   end
 
+  test "emits :shutdown when buffered transactions exceed the limit" do
+    state = new_state(buffer_max_transactions: 3)
+    dep_handle = dep_handle(state)
+
+    {[:start_move_in_query], state} =
+      Subqueries.handle_event(
+        state,
+        {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
+      )
+
+    assert %Buffering{} = state
+
+    {[], state} = Subqueries.handle_event(state, txn(50, [child_insert("1", "1")]))
+    {[], state} = Subqueries.handle_event(state, txn(51, [child_insert("2", "1")]))
+    {[], state} = Subqueries.handle_event(state, txn(52, [child_insert("3", "1")]))
+
+    {actions, _state} = Subqueries.handle_event(state, txn(53, [child_insert("4", "1")]))
+
+    assert [:shutdown] = actions
+  end
+
   test "raises on dependency handle mismatch" do
     assert_raise ArgumentError, ~r/unexpected dependency handle/, fn ->
       new_state()
@@ -720,14 +741,22 @@ defmodule Electric.Shapes.Consumer.SubqueriesTest do
     {:ok, dnf_plan} = DnfPlan.compile(shape)
     dep_handle = hd(shape.shape_dependencies_handles)
 
-    Subqueries.new(
+    new_opts = [
       shape: shape,
       stack_id: "stack-id",
       shape_handle: "shape-handle",
       dnf_plan: dnf_plan,
       views: %{["$sublink", "0"] => Keyword.get(opts, :subquery_view, MapSet.new())},
       dependency_handle_to_ref: %{dep_handle => {0, ["$sublink", "0"]}}
-    )
+    ]
+
+    new_opts =
+      case Keyword.fetch(opts, :buffer_max_transactions) do
+        {:ok, max} -> Keyword.put(new_opts, :buffer_max_transactions, max)
+        :error -> new_opts
+      end
+
+    Subqueries.new(new_opts)
   end
 
   defp new_negated_state(opts \\ []) do

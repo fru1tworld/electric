@@ -36,7 +36,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
     boundary_txn_count: nil,
     buffered_txns: [],
     queue: MoveQueue.new(),
-    query_started?: false
+    query_started?: false,
+    buffer_max_transactions: 1000
   ]
 
   @type t() :: %__MODULE__{
@@ -56,7 +57,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
           boundary_txn_count: non_neg_integer() | nil,
           buffered_txns: [Transaction.t()],
           queue: MoveQueue.t(),
-          query_started?: boolean()
+          query_started?: boolean(),
+          buffer_max_transactions: pos_integer()
         }
 
   @spec from_steady(
@@ -93,7 +95,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
       views_after_move: views_after,
       dependency_handle_to_ref: state.dependency_handle_to_ref,
       latest_seen_lsn: state.latest_seen_lsn,
-      queue: queue
+      queue: queue,
+      buffer_max_transactions: state.buffer_max_transactions
     }
   end
 
@@ -203,7 +206,8 @@ defmodule Electric.Shapes.Consumer.Subqueries.Buffering do
       views: state.views_after_move,
       dependency_handle_to_ref: state.dependency_handle_to_ref,
       latest_seen_lsn: state.latest_seen_lsn,
-      queue: state.queue
+      queue: state.queue,
+      buffer_max_transactions: state.buffer_max_transactions
     }
   end
 
@@ -245,7 +249,11 @@ defimpl Electric.Shapes.Consumer.Subqueries.StateMachine,
       |> Buffering.maybe_buffer_boundary_from_txn(txn)
       |> Map.update!(:buffered_txns, &[txn | &1])
 
-    Buffering.maybe_splice(next_state)
+    if length(next_state.buffered_txns) > next_state.buffer_max_transactions do
+      {[:shutdown], next_state}
+    else
+      Buffering.maybe_splice(next_state)
+    end
   end
 
   def handle_event(state, {:global_last_seen_lsn, lsn}) do
