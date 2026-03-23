@@ -1,3 +1,0 @@
-# Open Questions
-
-(none yet)

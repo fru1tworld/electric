@@ -1,3 +1,0 @@
-# Discarded Threads
-
-(none yet)
