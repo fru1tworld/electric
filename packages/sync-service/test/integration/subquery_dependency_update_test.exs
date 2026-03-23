@@ -267,6 +267,107 @@ defmodule Electric.Integration.SubqueryDependencyUpdateTest do
     end
   end
 
+  describe "repeated dependency positions (same dependency, multiple columns)" do
+    setup [:with_unique_db, :with_dual_ref_tables, :with_sql_execute]
+    setup :with_complete_stack
+    setup :with_electric_client
+
+    # Shape: items where either a_id or b_id references an active parent
+    @dual_ref_where """
+    a_id IN (SELECT id FROM dual_parents WHERE active = true) OR b_id IN (SELECT id FROM dual_parents WHERE active = true)
+    """
+
+    @tag with_sql: [
+           "INSERT INTO dual_parents (id, active) VALUES ('p1', true), ('p2', false), ('p3', true)",
+           "INSERT INTO dual_items (id, a_id, b_id) VALUES ('item-1', 'p1', 'p2'), ('item-2', 'p2', 'p3'), ('item-3', 'p2', 'p2')"
+         ]
+    test "routes correctly when only one of two refs matches", ctx do
+      # item-1: a_id=p1(active), b_id=p2(inactive) -> in shape (via a_id)
+      # item-2: a_id=p2(inactive), b_id=p3(active) -> in shape (via b_id)
+      # item-3: a_id=p2(inactive), b_id=p2(inactive) -> NOT in shape
+
+      shape = ShapeDefinition.new!("dual_items", where: @dual_ref_where)
+      stream = Client.stream(ctx.client, shape, live: true)
+
+      with_consumer stream do
+        {:ok, inserts} =
+          await_count(consumer, 2,
+            match: &match?(%ChangeMessage{headers: %{operation: :insert}}, &1)
+          )
+
+        insert_ids = Enum.map(inserts, & &1.value["id"]) |> Enum.sort()
+        assert insert_ids == ["item-1", "item-2"]
+        assert_up_to_date(consumer)
+
+        # Activate p2 — item-3 should now enter the shape (both a_id and b_id match).
+        # item-1 and item-2 may also get updates (new tags for their p2 ref).
+        Postgrex.query!(ctx.db_conn, "UPDATE dual_parents SET active = true WHERE id = 'p2'", [])
+
+        # Collect messages until we see the insert for item-3
+        messages = collect_messages(consumer, timeout: 2000)
+
+        change_messages = Enum.filter(messages, &match?(%ChangeMessage{}, &1))
+
+        item3_inserts =
+          Enum.filter(change_messages, fn msg ->
+            match?(%ChangeMessage{headers: %{operation: :insert}, value: %{"id" => "item-3"}}, msg)
+          end)
+
+        assert length(item3_inserts) == 1,
+               "Expected item-3 to be inserted into shape after p2 activated. " <>
+                 "Got change messages: #{inspect(Enum.map(change_messages, &{&1.headers.operation, &1.value["id"]}))}"
+      end
+    end
+
+    @tag with_sql: [
+           "INSERT INTO dual_parents (id, active) VALUES ('p1', true)",
+           "INSERT INTO dual_items (id, a_id, b_id) VALUES ('item-1', 'p1', 'p1')"
+         ]
+    test "deactivating parent removes items that relied on it for both refs", ctx do
+      shape = ShapeDefinition.new!("dual_items", where: @dual_ref_where)
+      stream = Client.stream(ctx.client, shape, live: true)
+
+      with_consumer stream do
+        assert_insert(consumer, %{"id" => "item-1"})
+        assert_up_to_date(consumer)
+
+        # Deactivate p1 — item-1 loses both a_id and b_id matches
+        Postgrex.query!(ctx.db_conn, "UPDATE dual_parents SET active = false WHERE id = 'p1'", [])
+
+        assert_delete(consumer, %{"id" => "item-1"})
+      end
+    end
+  end
+
+  # ---- Dual-Reference Schema for repeated positions tests ----
+
+  def with_dual_ref_tables(%{db_conn: conn} = _context) do
+    Postgrex.query!(
+      conn,
+      """
+        CREATE TABLE dual_parents (
+          id TEXT PRIMARY KEY,
+          active BOOLEAN NOT NULL DEFAULT false
+        )
+      """,
+      []
+    )
+
+    Postgrex.query!(
+      conn,
+      """
+        CREATE TABLE dual_items (
+          id TEXT PRIMARY KEY,
+          a_id TEXT NOT NULL REFERENCES dual_parents(id),
+          b_id TEXT NOT NULL REFERENCES dual_parents(id)
+        )
+      """,
+      []
+    )
+
+    %{tables: [{"public", "dual_parents"}, {"public", "dual_items"}]}
+  end
+
   # ---- Simple Parent/Child Schema for 1-level subquery tests ----
 
   def with_simple_parent_child_tables(%{db_conn: conn} = _context) do

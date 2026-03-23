@@ -357,6 +357,66 @@ defmodule Electric.Integration.SubqueryMoveOutTest do
     end
   end
 
+  describe "negated subquery move-in and move-out" do
+    setup [:with_unique_db, :with_parent_child_tables, :with_sql_execute]
+    setup :with_complete_stack
+    setup :with_electric_client
+
+    # Shape: children whose parent is NOT active
+    @negated_where "parent_id NOT IN (SELECT id FROM parent WHERE active = true)"
+
+    setup _ctx do
+      shape = ShapeDefinition.new!("child", where: @negated_where)
+      %{shape: shape}
+    end
+
+    @tag with_sql: [
+           "INSERT INTO parent (id, active) VALUES ('parent-1', true)",
+           "INSERT INTO child (id, parent_id, value) VALUES ('child-1', 'parent-1', 'test value')"
+         ]
+    test "child enters shape when parent becomes inactive (negated move-in)", %{
+      client: client,
+      shape: shape,
+      db_conn: db_conn
+    } do
+      stream = Client.stream(client, shape, live: true)
+
+      with_consumer stream do
+        # Initially child-1 is NOT in shape because parent-1 is active
+        # (NOT IN active parents means only inactive-parent children are included)
+        assert_up_to_date(consumer)
+
+        # Deactivate parent-1 — child-1 should now ENTER the shape
+        Postgrex.query!(db_conn, "UPDATE parent SET active = false WHERE id = 'parent-1'", [])
+
+        assert_insert(consumer, %{"id" => "child-1"})
+      end
+    end
+
+    @tag with_sql: [
+           "INSERT INTO parent (id, active) VALUES ('parent-1', false)",
+           "INSERT INTO child (id, parent_id, value) VALUES ('child-1', 'parent-1', 'test value')"
+         ]
+    test "child leaves shape when parent becomes active (negated move-out)", %{
+      client: client,
+      shape: shape,
+      db_conn: db_conn
+    } do
+      stream = Client.stream(client, shape, live: true)
+
+      with_consumer stream do
+        # Initially child-1 IS in shape because parent-1 is inactive
+        assert_insert(consumer, %{"id" => "child-1"})
+        assert_up_to_date(consumer)
+
+        # Activate parent-1 — child-1 should now LEAVE the shape
+        Postgrex.query!(db_conn, "UPDATE parent SET active = true WHERE id = 'parent-1'", [])
+
+        assert_delete(consumer, %{"id" => "child-1"})
+      end
+    end
+  end
+
   # Helper to set up parent/child tables for subquery tests
   def with_parent_child_tables(%{db_conn: conn} = _context) do
     statements = [

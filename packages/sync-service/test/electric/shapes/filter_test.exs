@@ -1124,5 +1124,269 @@ defmodule Electric.Shapes.FilterTest do
 
       assert :ets.tab2list(index) == []
     end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS neg_parent (id INT PRIMARY KEY, value TEXT NOT NULL)",
+           "CREATE TABLE IF NOT EXISTS neg_child (id INT PRIMARY KEY, parent_id INT REFERENCES neg_parent(id))"
+         ]
+    test "negated candidate derivation by complement", %{inspector: inspector} do
+      {:ok, shape} =
+        Shape.new("neg_child",
+          inspector: inspector,
+          where: "parent_id NOT IN (SELECT id FROM neg_parent WHERE value = 'keep')"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      # Seed membership with value 1 (parent id 1 matches the subquery "WHERE value = 'keep'")
+      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1]))
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      # parent_id=1 is in the subquery view, so NOT IN means this should NOT route
+      insert_matching_member = %NewRecord{
+        relation: {"public", "neg_child"},
+        record: %{"id" => "10", "parent_id" => "1"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_matching_member) == MapSet.new([])
+
+      # parent_id=2 is NOT in the subquery view, so NOT IN means this SHOULD route
+      insert_not_member = %NewRecord{
+        relation: {"public", "neg_child"},
+        record: %{"id" => "11", "parent_id" => "2"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_not_member) == MapSet.new(["shape1"])
+
+      # Update crossing from non-matching to matching should route (union of old/new)
+      update_crossing = %UpdatedRecord{
+        relation: {"public", "neg_child"},
+        record: %{"id" => "10", "parent_id" => "1"},
+        old_record: %{"id" => "10", "parent_id" => "2"}
+      }
+
+      assert Filter.affected_shapes(filter, update_crossing) == MapSet.new(["shape1"])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS rep_parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS rep_child (id INT PRIMARY KEY, par_id INT REFERENCES rep_parent(id))"
+         ]
+    test "repeated dependency positions in one shape", %{inspector: inspector} do
+      # Both positions reference the same dependency (rep_parent.id), but
+      # compare against different root-table columns.
+      {:ok, shape} =
+        Shape.new("rep_child",
+          inspector: inspector,
+          where: "id IN (SELECT id FROM rep_parent) OR par_id IN (SELECT id FROM rep_parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      # Seed the membership view with values {1, 2}
+      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1, 2]))
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      # Only id matches (id=1, par_id=99) -> should route
+      insert_id_match = %NewRecord{
+        relation: {"public", "rep_child"},
+        record: %{"id" => "1", "par_id" => "99"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_id_match) == MapSet.new(["shape1"])
+
+      # Only par_id matches (id=99, par_id=2) -> should route
+      insert_par_match = %NewRecord{
+        relation: {"public", "rep_child"},
+        record: %{"id" => "99", "par_id" => "2"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_par_match) == MapSet.new(["shape1"])
+
+      # Neither matches (id=99, par_id=99) -> should not route
+      insert_neither = %NewRecord{
+        relation: {"public", "rep_child"},
+        record: %{"id" => "99", "par_id" => "99"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_neither) == MapSet.new([])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS comp_parent (x INT NOT NULL, y INT NOT NULL, PRIMARY KEY (x, y))",
+           "CREATE TABLE IF NOT EXISTS comp_child (id INT PRIMARY KEY, a INT NOT NULL, b INT NOT NULL)"
+         ]
+    test "composite-key subquery routing", %{inspector: inspector} do
+      {:ok, shape} =
+        Shape.new("comp_child",
+          inspector: inspector,
+          where: "(a, b) IN (SELECT x, y FROM comp_parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      # Seed membership with a tuple value {10, 20}
+      Filter.SubqueryIndex.seed_membership(
+        index,
+        "shape1",
+        root_table,
+        subquery_ref,
+        0,
+        MapSet.new([{10, 20}])
+      )
+
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      # Matching tuple (a=10, b=20) should route
+      insert_match = %NewRecord{
+        relation: {"public", "comp_child"},
+        record: %{"id" => "1", "a" => "10", "b" => "20"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_match) == MapSet.new(["shape1"])
+
+      # Only one column matches (a=10, b=99) should not route
+      insert_partial = %NewRecord{
+        relation: {"public", "comp_child"},
+        record: %{"id" => "2", "a" => "10", "b" => "99"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_partial) == MapSet.new([])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS like_parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS like_child (id INT PRIMARY KEY, name TEXT NOT NULL, parent_id INT REFERENCES like_parent(id))"
+         ]
+    test "LIKE + subquery on the other_shapes path uses callback verification", %{
+      inspector: inspector
+    } do
+      # LIKE is not optimisable, so this shape ends up in other_shapes.
+      # The subquery membership check should use the callback path.
+      {:ok, shape} =
+        Shape.new("like_child",
+          inspector: inspector,
+          where: "name LIKE 'keep%' AND parent_id IN (SELECT id FROM like_parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1, 2]))
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      # Both conditions match -> route
+      insert_match = %NewRecord{
+        relation: {"public", "like_child"},
+        record: %{"id" => "10", "name" => "keep_me", "parent_id" => "1"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_match) == MapSet.new(["shape1"])
+
+      # LIKE matches but subquery membership fails -> no route
+      insert_like_only = %NewRecord{
+        relation: {"public", "like_child"},
+        record: %{"id" => "11", "name" => "keep_me", "parent_id" => "99"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_like_only) == MapSet.new([])
+
+      # Subquery matches but LIKE fails -> no route
+      insert_subquery_only = %NewRecord{
+        relation: {"public", "like_child"},
+        record: %{"id" => "12", "name" => "discard", "parent_id" => "1"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_subquery_only) == MapSet.new([])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS fb_parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS fb_child (id INT PRIMARY KEY, par_id INT REFERENCES fb_parent(id))"
+         ]
+    test "fallback shape routes conservatively even after normal filter setup", %{
+      inspector: inspector
+    } do
+      # When DnfPlan.compile fails or the test expression is unsupported,
+      # shapes are registered as fallback shapes. This test proves that a
+      # fallback shape keeps routing conservatively for all root-table changes,
+      # and that other seeded shapes on the same table are not affected.
+      {:ok, fallback_shape} =
+        Shape.new("fb_child",
+          inspector: inspector,
+          where: "par_id IN (SELECT id FROM fb_parent)"
+        )
+
+      {:ok, indexed_shape} =
+        Shape.new("fb_child",
+          inspector: inspector,
+          where: "id IN (SELECT id FROM fb_parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("fallback_s", fallback_shape)
+        |> Filter.add_shape("indexed_s", indexed_shape)
+
+      index = Filter.subquery_index(filter)
+      root_table = fallback_shape.root_table
+
+      # Manually force fallback_s to stay on fallback (simulating unsupported)
+      # by not calling mark_ready. indexed_s gets seeded and marked ready.
+      subquery_ref = ["$sublink", "0"]
+      Filter.SubqueryIndex.seed_membership(index, "indexed_s", root_table, subquery_ref, 0, MapSet.new([1]))
+      Filter.SubqueryIndex.mark_ready(index, "indexed_s", root_table)
+
+      assert Filter.SubqueryIndex.fallback?(index, "fallback_s", root_table)
+      refute Filter.SubqueryIndex.fallback?(index, "indexed_s", root_table)
+
+      # fallback_s routes for any root-table change, indexed_s only for matching
+      insert_match = %NewRecord{
+        relation: {"public", "fb_child"},
+        record: %{"id" => "1", "par_id" => "99"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_match) ==
+               MapSet.new(["fallback_s", "indexed_s"])
+
+      insert_no_match = %NewRecord{
+        relation: {"public", "fb_child"},
+        record: %{"id" => "99", "par_id" => "99"}
+      }
+
+      # fallback_s still routes, indexed_s does not
+      assert Filter.affected_shapes(filter, insert_no_match) == MapSet.new(["fallback_s"])
+
+      # Changes on unrelated table should not route either shape
+      insert_other = %NewRecord{
+        relation: {"public", "fb_parent"},
+        record: %{"id" => "1"}
+      }
+
+      assert Filter.affected_shapes(filter, insert_other) == MapSet.new([])
+    end
   end
 end
