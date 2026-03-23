@@ -265,8 +265,12 @@ defmodule Electric.Shapes.Filter.WhereCondition do
     )
   end
 
-  defp other_shapes_affected(%Filter{refs_fun: refs_fun} = filter, table, condition_id, record)
-       when is_function(refs_fun, 1) do
+  defp other_shapes_affected(
+         %Filter{subquery_index: index} = _filter,
+         table,
+         condition_id,
+         record
+       ) do
     [{_, {_index_keys, other_shapes}}] = :ets.lookup(table, condition_id)
 
     OpenTelemetry.with_child_span(
@@ -274,11 +278,10 @@ defmodule Electric.Shapes.Filter.WhereCondition do
       [shape_count: map_size(other_shapes)],
       fn ->
         for {shape_id, where} <- other_shapes,
-            shape = Filter.get_shape(filter, shape_id),
             WhereClause.includes_record?(
               where,
               record,
-              WhereClause.subquery_member_from_refs(refs_fun.(shape))
+              WhereClause.subquery_member_from_index(index, shape_id)
             ),
             into: MapSet.new() do
           shape_id

@@ -778,7 +778,7 @@ defmodule Electric.Shapes.FilterTest do
     }
   end
 
-  describe "subquery shapes are always routed in filter" do
+  describe "subquery shapes routing in filter" do
     import Support.DbSetup
     import Support.DbStructureSetup
     import Support.ComponentSetup
@@ -795,7 +795,7 @@ defmodule Electric.Shapes.FilterTest do
            "CREATE TABLE IF NOT EXISTS parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS child (id INT PRIMARY KEY, par_id INT REFERENCES parent(id))"
          ]
-    test "subquery shape is always routed for root table changes",
+    test "unseeded subquery shape is always routed for root table changes (fallback)",
          %{inspector: inspector} do
       {:ok, shape} =
         Shape.new("child",
@@ -803,12 +803,8 @@ defmodule Electric.Shapes.FilterTest do
           where: "par_id = 7 AND id IN (SELECT id FROM parent)"
         )
 
-      refs_fun = fn _shape ->
-        %{["$sublink", "0"] => MapSet.new([1, 2, 3])}
-      end
-
       filter =
-        Filter.new(refs_fun: refs_fun)
+        Filter.new()
         |> Filter.add_shape("shape1", shape)
 
       insert_matching = %NewRecord{
@@ -844,7 +840,7 @@ defmodule Electric.Shapes.FilterTest do
            "CREATE TABLE IF NOT EXISTS incl_parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS incl_child (id INT PRIMARY KEY, par_id INT REFERENCES incl_parent(id), tags int[] NOT NULL)"
          ]
-    test "subquery shape ignores inclusion and subquery values for routing",
+    test "unseeded subquery shape ignores inclusion and subquery values for routing (fallback)",
          %{inspector: inspector} do
       {:ok, shape} =
         Shape.new("incl_child",
@@ -852,13 +848,8 @@ defmodule Electric.Shapes.FilterTest do
           where: "tags @> '{1,2}' AND id IN (SELECT id FROM incl_parent)"
         )
 
-      # Create refs_fun that returns sublink values based on the shape
-      refs_fun = fn _shape ->
-        %{["$sublink", "0"] => MapSet.new([10, 20, 30])}
-      end
-
       filter =
-        Filter.new(refs_fun: refs_fun)
+        Filter.new()
         |> Filter.add_shape("shape1", shape)
 
       insert_matching = %NewRecord{
@@ -887,7 +878,7 @@ defmodule Electric.Shapes.FilterTest do
            "CREATE TABLE IF NOT EXISTS parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS child (id INT PRIMARY KEY, par_id INT REFERENCES parent(id))"
          ]
-    test "all subquery shapes for the table are routed when multiple shapes exist", %{
+    test "all unseeded subquery shapes for the table are routed (fallback)", %{
       inspector: inspector
     } do
       {:ok, shape1} =
@@ -902,16 +893,8 @@ defmodule Electric.Shapes.FilterTest do
           where: "par_id = 8 AND id IN (SELECT id FROM parent)"
         )
 
-      refs_fun = fn shape ->
-        if shape.where.query =~ "par_id = 7" do
-          %{["$sublink", "0"] => MapSet.new([1, 2])}
-        else
-          %{["$sublink", "0"] => MapSet.new([3, 4])}
-        end
-      end
-
       filter =
-        Filter.new(refs_fun: refs_fun)
+        Filter.new()
         |> Filter.add_shape("shape1", shape1)
         |> Filter.add_shape("shape2", shape2)
 
@@ -941,7 +924,7 @@ defmodule Electric.Shapes.FilterTest do
            "CREATE TABLE IF NOT EXISTS nested_parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS nested_child (id INT PRIMARY KEY, field1 INT NOT NULL, field2 INT REFERENCES nested_parent(id))"
          ]
-    test "subquery shape with nested equality conditions is always routed", %{
+    test "unseeded subquery shape with nested equality conditions is always routed (fallback)", %{
       inspector: inspector
     } do
       {:ok, shape} =
@@ -950,12 +933,8 @@ defmodule Electric.Shapes.FilterTest do
           where: "field1 = 10 AND field2 = 20 AND id IN (SELECT id FROM nested_parent)"
         )
 
-      refs_fun = fn _shape ->
-        %{["$sublink", "0"] => MapSet.new([1, 2, 3])}
-      end
-
       filter =
-        Filter.new(refs_fun: refs_fun)
+        Filter.new()
         |> Filter.add_shape("shape1", shape)
 
       insert_matching = %NewRecord{
@@ -973,7 +952,6 @@ defmodule Electric.Shapes.FilterTest do
       assert Filter.affected_shapes(filter, insert_not_in_subquery) == MapSet.new(["shape1"])
     end
 
-    @tag skip: true
     @tag with_sql: [
            "CREATE TABLE IF NOT EXISTS or_parent (id INT PRIMARY KEY)",
            "CREATE TABLE IF NOT EXISTS or_child (id INT PRIMARY KEY, par_id INT REFERENCES or_parent(id), value TEXT NOT NULL)"
@@ -984,20 +962,26 @@ defmodule Electric.Shapes.FilterTest do
       # Shape with OR combining a subquery and a simple condition.
       # OR is not optimisable, so the shape lands in other_shapes AND
       # gets registered in the sublink inverted index. Root table changes
-      # must still be routed to this shape.
+      # must still be routed to this shape once seeded.
       {:ok, shape} =
         Shape.new("or_child",
           inspector: inspector,
           where: "par_id IN (SELECT id FROM or_parent) OR value = 'target'"
         )
 
-      refs_fun = fn _shape ->
-        %{["$sublink", "0"] => MapSet.new([1, 2, 3])}
+      filter = Filter.new()
+      filter = Filter.add_shape(filter, "shape1", shape)
+
+      # Seed the reverse index with subquery membership values
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      for value <- [1, 2, 3] do
+        Filter.SubqueryIndex.add_value(index, "shape1", root_table, subquery_ref, 0, value)
       end
 
-      filter =
-        Filter.new(refs_fun: refs_fun)
-        |> Filter.add_shape("shape1", shape)
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
 
       # Record matching the OR's simple condition (value = 'target')
       insert_matching_value = %NewRecord{

@@ -35,8 +35,7 @@ defmodule Electric.Shapes.Filter do
     :eq_index_table,
     :incl_index_table,
     :subquery_shapes_table,
-    :subquery_index,
-    :refs_fun
+    :subquery_index
   ]
 
   @type t :: %Filter{}
@@ -51,8 +50,7 @@ defmodule Electric.Shapes.Filter do
       eq_index_table: :ets.new(:filter_eq, [:set, :private]),
       incl_index_table: :ets.new(:filter_incl, [:set, :private]),
       subquery_shapes_table: :ets.new(:filter_subquery, [:set, :private]),
-      subquery_index: SubqueryIndex.new(Keyword.take(opts, [:stack_id])),
-      refs_fun: Keyword.get(opts, :refs_fun, fn _shape -> %{} end)
+      subquery_index: SubqueryIndex.new(Keyword.take(opts, [:stack_id]))
     }
   end
 
