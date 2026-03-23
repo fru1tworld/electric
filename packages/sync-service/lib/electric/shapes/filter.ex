@@ -18,7 +18,9 @@ defmodule Electric.Shapes.Filter do
   alias Electric.Replication.Changes.Relation
   alias Electric.Replication.Changes.TruncatedRelation
   alias Electric.Replication.Changes.UpdatedRecord
+  alias Electric.Shapes.DnfPlan
   alias Electric.Shapes.Filter
+  alias Electric.Shapes.Filter.SubqueryIndex
   alias Electric.Shapes.Filter.WhereCondition
   alias Electric.Shapes.Shape
   alias Electric.Telemetry.OpenTelemetry
@@ -32,6 +34,7 @@ defmodule Electric.Shapes.Filter do
     :eq_index_table,
     :incl_index_table,
     :subquery_shapes_table,
+    :subquery_index,
     :refs_fun
   ]
 
@@ -47,6 +50,7 @@ defmodule Electric.Shapes.Filter do
       eq_index_table: :ets.new(:filter_eq, [:set, :private]),
       incl_index_table: :ets.new(:filter_incl, [:set, :private]),
       subquery_shapes_table: :ets.new(:filter_subquery, [:set, :private]),
+      subquery_index: SubqueryIndex.new(),
       refs_fun: Keyword.get(opts, :refs_fun, fn _shape -> %{} end)
     }
   end
@@ -82,14 +86,25 @@ defmodule Electric.Shapes.Filter do
   end
 
   defp maybe_track_subquery_shape(
-         %Filter{subquery_shapes_table: table},
+         %Filter{subquery_shapes_table: table, subquery_index: index},
          shape_id,
-         %Shape{shape_dependencies: [_ | _], root_table: root_table}
+         %Shape{shape_dependencies: [_ | _], root_table: root_table} = shape
        ) do
     :ets.insert(table, {{root_table, shape_id}, true})
+    maybe_register_subquery_index(index, shape_id, root_table, shape)
   end
 
   defp maybe_track_subquery_shape(_filter, _shape_id, _shape), do: :ok
+
+  defp maybe_register_subquery_index(index, shape_id, root_table, shape) do
+    case DnfPlan.compile(shape) do
+      {:ok, plan} ->
+        SubqueryIndex.register_shape(index, shape_id, root_table, plan)
+
+      _ ->
+        :ok
+    end
+  end
 
   defp get_or_create_table_condition(filter, table_name) do
     case :ets.lookup(filter.tables_table, table_name) do
@@ -126,11 +141,12 @@ defmodule Electric.Shapes.Filter do
   end
 
   defp maybe_untrack_subquery_shape(
-         %Filter{subquery_shapes_table: table},
+         %Filter{subquery_shapes_table: table, subquery_index: index},
          shape_id,
          %Shape{shape_dependencies: [_ | _], root_table: root_table}
        ) do
     :ets.delete(table, {root_table, shape_id})
+    SubqueryIndex.unregister_shape(index, shape_id, root_table)
   end
 
   defp maybe_untrack_subquery_shape(_filter, _shape_id, _shape), do: :ok
@@ -251,4 +267,9 @@ defmodule Electric.Shapes.Filter do
       [] -> nil
     end
   end
+
+  @doc """
+  Get the subquery index. Used by consumers to seed/update membership.
+  """
+  def subquery_index(%Filter{subquery_index: index}), do: index
 end

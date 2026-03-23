@@ -521,7 +521,8 @@ defmodule Electric.Shapes.FilterTest do
       where_cond: :ets.tab2list(filter.where_cond_table) |> Enum.sort(),
       eq_index: :ets.tab2list(filter.eq_index_table) |> Enum.sort(),
       incl_index: :ets.tab2list(filter.incl_index_table) |> Enum.sort(),
-      subquery_shapes: :ets.tab2list(filter.subquery_shapes_table) |> Enum.sort()
+      subquery_shapes: :ets.tab2list(filter.subquery_shapes_table) |> Enum.sort(),
+      subquery_index: :ets.tab2list(filter.subquery_index) |> Enum.sort()
     }
   end
 
