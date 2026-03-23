@@ -50,17 +50,42 @@ defmodule Electric.Replication.Eval.Runner do
   @doc """
   Run a PG function parsed by `Electric.Replication.Eval.Parser` based on the inputs
   """
-  @spec execute(Expr.t(), map()) :: {:ok, term()} | {:error, {%Func{}, [term()]}}
-  def execute(%Expr{} = tree, ref_values) do
-    Walker.fold(tree.eval, &do_execute/3, ref_values)
+  @spec execute(Expr.t(), map(), keyword()) :: {:ok, term()} | {:error, {%Func{}, [term()]}}
+  def execute(%Expr{} = tree, ref_values, opts \\ []) do
+    ctx = %{refs: ref_values, subquery_member?: Keyword.get(opts, :subquery_member?)}
+    Walker.fold(tree.eval, &do_execute/3, ctx)
   catch
     {:could_not_compute, func} -> {:error, func}
   end
 
   defp do_execute(%Const{value: value}, _, _), do: {:ok, value}
-  defp do_execute(%Ref{path: path}, _, refs), do: {:ok, Map.fetch!(refs, path)}
+
+  defp do_execute(
+         %Ref{path: ["$sublink", _] = path},
+         _,
+         %{refs: refs, subquery_member?: subquery_member?}
+       )
+       when is_function(subquery_member?, 2) do
+    {:ok, Map.get(refs, path, {:subquery_ref, path})}
+  end
+
+  defp do_execute(%Ref{path: path}, _, %{refs: refs}), do: {:ok, Map.fetch!(refs, path)}
   defp do_execute(%Array{}, %{elements: elements}, _), do: {:ok, elements}
   defp do_execute(%RowExpr{}, %{elements: elements}, _), do: {:ok, List.to_tuple(elements)}
+
+  defp do_execute(
+         %Func{name: "sublink_membership_check"} = func,
+         %{args: [value, {:subquery_ref, path}]},
+         %{subquery_member?: subquery_member?}
+       )
+       when is_function(subquery_member?, 2) do
+    {:ok,
+     try do
+       subquery_member?.(path, value)
+     rescue
+       _ -> throw({:could_not_compute, %{func | args: [value, {:subquery_ref, path}]}})
+     end}
+  end
 
   defp do_execute(%Func{strict?: false} = func, %{args: args}, _) do
     # For a non-strict function, we don't care about nil values in the arguments

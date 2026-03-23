@@ -735,7 +735,8 @@ defmodule Electric.Shapes.Shape do
          refs,
          opts
        ) do
-    {:ok, WhereClause.includes_record?(where, record, refs),
+    {:ok,
+     WhereClause.includes_record?(where, record, WhereClause.subquery_member_from_refs(refs)),
      %{
        move_tags:
          make_tags_from_pattern(tag_structure, record, opts[:stack_id], opts[:shape_handle]),
