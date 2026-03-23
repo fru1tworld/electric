@@ -1,39 +1,36 @@
 ## Shapes.Filter — Subquery Support via Reverse Index
 
-For subqueries, the Shapes.Filter should support subqueries using a reverse
-index per subquery. We'd use an ETS table, but conceptually the reverse index
-can be thought of as a map of values to shape handles:
+For subqueries, the Shapes.Filter uses a reverse index backed by ETS
+(`Electric.Shapes.Filter.SubqueryIndex`) that maps typed values to shape
+handles. The index is stack-scoped and shared across all consumers.
 
-```elixir
-%{
-    "1" => MapSet.new([handle1, handle2]),
-    "2" => MapSet.new([handle2, handle3]),
-    "3" => MapSet.new([handle1])
-}
-```
+When a change arrives, the filter evaluates the left-hand comparison expression
+from each registered subquery position against the incoming record, looks up
+matching candidate shapes in the reverse index, and verifies candidates against
+the full `WhereCondition` for the table.
 
-When a change arrives with a value for the subquery column, we look up that
-value in the reverse index and get the set of shape handles whose subquery
-view contains that value.
+### Positive vs Negated Predicates
+
+The index stores positive membership (the actual values in each shape's
+subquery view).
+
+- **Positive** (`x IN (SELECT ...)`): candidates are shapes whose membership
+  contains the looked-up value.
+- **Negated** (`x NOT IN (SELECT ...)`): candidates are all registered negated
+  shapes for the position minus those whose membership contains the value
+  (complement at read time).
 
 ### Integration with `WhereClause.includes_record?/3`
 
-Shapes that cannot be indexed (for example because their `WHERE` clause also
-has `LIKE` in it) currently end up in `other_shapes` and are iterated through
-using `WhereClause.includes_record?/3`. We should use the reverse index for
-subquery evaluation in this path too, for simplicity and to avoid holding more
-in memory.
+Shapes that cannot be fully indexed (for example because their `WHERE` clause
+also has `LIKE` in it) end up in `other_shapes` and are iterated through using
+`WhereClause.includes_record?/3` with a callback-based subquery membership
+check.
 
-Currently, for `x IN subquery`, `includes_record?/3` gets all the values from
-the materialized view of the subquery (kept in `refs`) and checks whether the
-value of `x` from `record` is in that set. Instead, we look up the value of
-`x` in the reverse index and check whether our shape handle is in the result
-set.
-
-This means changing the interface of `includes_record?/3`: instead of
-passing a `refs` map containing the full subquery value set, we pass a
-function that determines subquery inclusion. The shape handle can be captured
-in the closure of that function.
+Instead of passing a `refs` map containing the full subquery value set, the
+filter passes a callback function `fn subquery_ref, typed_value -> boolean`
+that delegates to `SubqueryIndex.member?/3`. The shape handle is captured in
+the closure.
 
 ### Candidate filtering
 
@@ -42,64 +39,58 @@ must still verify each candidate against the full `WhereCondition` for that
 table, because the `WhereCondition` tree may include non-subquery branches
 that rule the shape out.
 
+### Fallback routing
+
+Shapes whose reverse-index state is not yet ready (e.g., restored shapes
+before the consumer has reseeded) are registered as fallback shapes and
+routed conservatively for all root-table changes. Once the consumer seeds
+membership and calls `mark_ready/3`, the shape leaves the fallback set and
+only routes via the index.
+
+Shapes with unsupported subquery test expressions (e.g., function-wrapped
+LHS that cannot be evaluated from a root-table record) also remain on the
+fallback path permanently.
+
 ## Managing the Reverse Index
 
 ### Consumer independence
 
-Each consumer has subquery views at different times, so each consumer manages
-the reverse index entries for its own shapes independently of other shapes:
+Each consumer manages the reverse index entries for its own shape
+independently. Because the index is an ETS table, updates by one consumer
+are immediately visible to the Filter running in the EventRouter process.
 
-```elixir
-index = %{"1" => MapSet.new(["handle1"])}
+### Seeding
 
-ReverseIndex.add_value(index, "handle2", _value = "1")
+On startup (`Consumer.initialize_subquery_runtime/1`), the consumer loads
+current dependency views and seeds membership entries via
+`SubqueryIndex.seed_membership/6`, then calls `SubqueryIndex.mark_ready/3`
+to clear the fallback flag.
 
-# => %{"1" => MapSet.new(["handle1", "handle2"])}
-```
+### Move-ins (buffering)
 
-Because the index is an ETS table, updates by one consumer are immediately
-visible to the Filter running in the EventRouter process.
+While a move-in query is in flight we buffer changes. During buffering the
+reverse index must be broad enough to capture changes relevant to _both_ the
+pre-splice and post-splice views:
 
-### Move-ins
-
-While a move-in query is in flight we buffer changes (see
-`simple-subqueries.md`, section B). During buffering the reverse index must be
-broad enough to capture changes relevant to _both_ the pre-splice and
-post-splice views:
-
-- **Pre-splice changes** are converted with the old subquery view.
-- **Post-splice changes** are converted with the new subquery view.
-
-The safe strategy depends on whether the shape uses negation:
-
-- **Shapes without negation** (i.e. shapes that do not use `NOT IN subquery`):
-  The reverse index should be the _union_ of the before and after subquery
-  views, so the consumer adds the moved-in value to the reverse index at the
-  start of the move-in.
-
-- **Shapes with negation** (i.e. shapes that use `NOT IN subquery`):
-  The reverse index should be the _intersection_ of the before and after
-  subquery views, so the consumer removes the moved-in value from the reverse
-  index at the start of the move-in.
+- **Positive dependency**: the index stores `before ∪ after`, so the consumer
+  adds the moved-in value at the start of the move-in.
+- **Negated dependency**: the index stores `before ∩ after` as the
+  matched-membership set (which the filter subtracts from all negated shapes),
+  so the consumer removes the moved-in value at the start.
 
 Consistency is maintained even if the Filter passes through more changes than
-strictly necessary: `Shape.convert_change/3` will filter out any that do not
+strictly necessary: `Shape.convert_change/3` filters out any that do not
 belong, using the correct subquery view for the change's position relative to
-the splice boundary. The important invariant is that we never _miss_ a
-relevant change.
+the splice boundary.
 
 ### Move-outs
 
 In some scenarios the consumer processes move-outs the moment the move-out
-message is received, which can be mid-transaction. By that point the Filter
-has already filtered changes for the remainder of the transaction using the
-old reverse index state. This is safe:
+message is received, which can be mid-transaction. This is safe:
 
-- **Shapes without negation**: the old index already included the moved-out
-  value, so changes for both before and after the move-out are captured. Any
-  extra changes are filtered out by `Shape.convert_change/3`.
-
-- **Shapes with negation**: a move-out from the subquery view means rows that
-  _were_ excluded now become included — effectively a move-in from the shape's
+- **Positive**: the old index already included the moved-out value, so changes
+  for both before and after the move-out are captured.
+- **Negated**: a move-out from the subquery view means rows that _were_
+  excluded now become included — effectively a move-in from the shape's
   perspective. This case follows move-in semantics (buffering, splice
   boundary, etc.).
