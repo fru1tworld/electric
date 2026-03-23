@@ -18,9 +18,17 @@ subquery moves.
   `Filter.shapes_affected_by_record/3` also unions in
   `subquery_shape_ids_for_table/2`, so every subquery shape for the root table
   is routed for every root-table row change.
+- That `subquery_shapes_table` path is a temporary oversend hack, not the
+  desired fallback design. It currently oversends even after startup for shapes
+  whose root-table predicate should reject the row, including non-optimisable
+  `other_shapes` cases such as `OR + subquery`.
 - `WhereCondition.other_shapes_affected/4` still evaluates subqueries by
   calling `WhereClause.includes_record?/3` with `refs_fun.(shape)`, which means
   filter-side evaluation needs access to full subquery views.
+- `ShapeLogCollector` no longer wires `Materializer.get_all_as_refs/2` into the
+  production `EventRouter`, so the old `refs_fun` path is no longer a viable
+  runtime answer for exact filter-side subquery checks. The reverse-index
+  callback path is required to remove the oversend hack safely.
 - The consumer subquery runtime already has the exact view timeline we need:
   `Steady.views`, `Buffering.views_before_move`, and `Buffering.views_after_move`.
 - `DnfPlan` already preserves the per-position metadata that matters for
@@ -115,6 +123,9 @@ Important fallback:
   exists
 - until a consumer has seeded its dynamic membership rows, the filter must
   continue routing that shape conservatively
+- once a shape is ready, this fallback must stop oversending it; readiness
+  fallback is only for startup/restore and unsupported positions, not for
+  steady-state root-table routing
 
 That means the current `subquery_shapes_table` should not disappear
 immediately. It should become a temporary "fallback subquery shapes" table and
@@ -211,6 +222,9 @@ That is the lowest-risk slice:
 - it removes the worst over-routing
 - it reuses the exact predicate semantics we already have
 - it keeps the existing equality/inclusion tree untouched
+- it restores correctness for non-optimisable `other_shapes` predicates, so the
+  current skipped `OR + subquery` regression can be re-enabled instead of being
+  masked by always-route behaviour
 
 If this proves too expensive in practice, we can later add a real subquery
 index operation to `WhereCondition.optimise_where/1`, but that should be a
@@ -264,6 +278,9 @@ The important thing is that filter-side verification can ask:
   canonical subquery ref / dependency?"
 
 using the reverse index, without loading full `MapSet` views into the filter.
+This is also the production replacement for the old `refs_fun`-backed filter
+checks; after the always-route hack is removed, filter verification must work
+without `ShapeLogCollector` materializer refs.
 
 ## Stage 6: Remove the Legacy Always-Route Path
 
@@ -275,6 +292,8 @@ Once the reverse-index path is green:
   remove it completely if readiness is explicit
 - simplify `all_shape_ids/1` and `shape_ids_for_table/2` so they do not depend
   on duplicated subquery shape bookkeeping
+- re-enable any regression tests currently skipped because the oversend hack
+  masks false positives
 
 Keep the existing safety valve:
 
@@ -297,6 +316,9 @@ Extend `test/electric/shapes/filter_test.exs` to cover:
 - non-matching values no longer route the shape
 - `field = const AND subquery` still verifies the row predicate after candidate
   lookup
+- re-enable the current skipped `OR + subquery` regression and assert that a
+  non-matching root-table row is not routed just because the shape has
+  dependencies
 - `LIKE` + subquery in `other_shapes` uses the callback path instead of full
   `refs_fun` views
 - multiple shapes sharing a value
