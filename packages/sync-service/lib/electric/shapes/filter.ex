@@ -23,6 +23,7 @@ defmodule Electric.Shapes.Filter do
   alias Electric.Shapes.Filter.SubqueryIndex
   alias Electric.Shapes.Filter.WhereCondition
   alias Electric.Shapes.Shape
+  alias Electric.Shapes.WhereClause
   alias Electric.Telemetry.OpenTelemetry
 
   require Logger
@@ -221,7 +222,47 @@ defmodule Electric.Shapes.Filter do
           WhereCondition.affected_shapes(filter, where_cond_id, record)
       end
 
-    MapSet.union(from_where_condition, subquery_shape_ids_for_table(filter, table_name))
+    from_subquery_index =
+      subquery_index_candidates(filter, table_name, record)
+
+    MapSet.union(from_where_condition, from_subquery_index)
+  end
+
+  # Use the reverse index to find candidate subquery shapes, then verify
+  # each candidate against the full WHERE clause for exact correctness.
+  # Fallback shapes (not yet seeded) pass through without verification.
+  defp subquery_index_candidates(
+         %Filter{subquery_index: index} = filter,
+         table_name,
+         record
+       ) do
+    candidates = SubqueryIndex.candidates_for_record(index, table_name, record)
+
+    if MapSet.size(candidates) == 0 do
+      MapSet.new()
+    else
+      fallbacks = SubqueryIndex.fallback_shapes(index, table_name)
+
+      # Verify non-fallback candidates against the full WHERE clause
+      for shape_id <- candidates,
+          # Fallback shapes pass through without verification
+          MapSet.member?(fallbacks, shape_id) or
+            verify_candidate(filter, shape_id, record),
+          into: MapSet.new() do
+        shape_id
+      end
+    end
+  end
+
+  defp verify_candidate(%Filter{subquery_index: index} = filter, shape_id, record) do
+    case get_shape(filter, shape_id) do
+      nil ->
+        false
+
+      shape ->
+        subquery_member? = WhereClause.subquery_member_from_index(index, shape_id)
+        WhereClause.includes_record?(shape.where, record, subquery_member?)
+    end
   end
 
   defp all_shape_ids(%Filter{} = filter) do
