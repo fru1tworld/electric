@@ -38,7 +38,7 @@ defmodule ElectricTelemetry.Processes do
         avg_ref_count: if(num_binaries == 0, do: 0, else: ref_count_sum / num_binaries)
       }
     end)
-    |> Enum.sort_by(&(-&1.proc_mem))
+    |> Enum.sort_by(fn mem_info -> -(mem_info.proc_mem + mem_info.binary_mem) end)
     |> Enum.take(count)
   end
 
