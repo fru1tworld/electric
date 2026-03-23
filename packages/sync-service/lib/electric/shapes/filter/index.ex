@@ -10,9 +10,12 @@ defmodule Electric.Shapes.Filter.Index do
   alias Electric.Shapes.Filter
   alias Electric.Shapes.Filter.Indexes.EqualityIndex
   alias Electric.Shapes.Filter.Indexes.InclusionIndex
+  alias Electric.Shapes.Filter.Indexes.SubqueryIndex
 
   defp module_for("="), do: EqualityIndex
   defp module_for("@>"), do: InclusionIndex
+  defp module_for("subquery"), do: SubqueryIndex
+  defp module_for("$subquery"), do: SubqueryIndex
 
   # "in" delegates to EqualityIndex, registering the shape under each value
   def add_shape(%Filter{} = filter, where_cond_id, shape_id, %{operation: "in"} = optimisation) do
@@ -54,8 +57,8 @@ defmodule Electric.Shapes.Filter.Index do
     module_for(op).remove_shape(filter, where_cond_id, shape_id, optimisation)
   end
 
-  def affected_shapes(%Filter{} = filter, where_cond_id, field, operation, record) do
-    module_for(operation).affected_shapes(filter, where_cond_id, field, record)
+  def affected_shapes(%Filter{} = filter, where_cond_id, table_name, field, operation, record) do
+    module_for(operation).affected_shapes(filter, where_cond_id, field, table_name, record)
   end
 
   def all_shape_ids(%Filter{} = filter, where_cond_id, field, operation) do

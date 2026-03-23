@@ -1268,9 +1268,7 @@ defmodule Electric.Shapes.Consumer do
     old_views = get_routing_views(old_state)
     new_views = get_routing_views(new_state)
 
-    if old_views == new_views do
-      :ok
-    else
+    if old_views != new_views do
       root_table = state.shape.root_table
       shape_handle = state.shape_handle
 
@@ -1289,9 +1287,9 @@ defmodule Electric.Shapes.Consumer do
           SubqueryIndex.remove_value(index, shape_handle, root_table, ref, dep_index, value)
         end
       end
-
-      :ok
     end
+
+    :ok
   end
 
   # Get the routing-relevant views from a subquery state.

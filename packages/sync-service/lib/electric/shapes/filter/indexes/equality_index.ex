@@ -68,17 +68,24 @@ defmodule Electric.Shapes.Filter.Indexes.EqualityIndex do
     end
   end
 
-  def affected_shapes(%Filter{eq_index_table: table} = filter, condition_id, field, record) do
+  def affected_shapes(
+        %Filter{eq_index_table: table} = filter,
+        condition_id,
+        field,
+        table_name,
+        record
+      ) do
     case :ets.lookup(table, {:type, condition_id, field}) do
       [] -> MapSet.new()
-      [{_, type}] -> affected_shapes_for_type(filter, table, condition_id, field, record, type)
+      [{_, type}] ->
+        affected_shapes_for_type(filter, table, condition_id, field, table_name, record, type)
     end
   end
 
-  defp affected_shapes_for_type(filter, table, condition_id, field, record, type) do
+  defp affected_shapes_for_type(filter, table, condition_id, field, table_name, record, type) do
     case value_from_record(record, field, type) do
       {:ok, value} ->
-        affected_shapes_for_value(filter, table, condition_id, field, value, record)
+        affected_shapes_for_value(filter, table, condition_id, field, value, table_name, record)
 
       :error ->
         raise RuntimeError,
@@ -86,13 +93,13 @@ defmodule Electric.Shapes.Filter.Indexes.EqualityIndex do
     end
   end
 
-  defp affected_shapes_for_value(filter, table, condition_id, field, value, record) do
+  defp affected_shapes_for_value(filter, table, condition_id, field, value, table_name, record) do
     case :ets.lookup(table, {condition_id, field, value}) do
       [] ->
         MapSet.new()
 
       [{_, {_type, next_condition_id}}] ->
-        WhereCondition.affected_shapes(filter, next_condition_id, record)
+        WhereCondition.affected_shapes(filter, next_condition_id, table_name, record, false)
     end
   end
 

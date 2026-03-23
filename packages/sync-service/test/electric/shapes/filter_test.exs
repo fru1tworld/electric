@@ -521,7 +521,7 @@ defmodule Electric.Shapes.FilterTest do
       where_cond: :ets.tab2list(filter.where_cond_table) |> Enum.sort(),
       eq_index: :ets.tab2list(filter.eq_index_table) |> Enum.sort(),
       incl_index: :ets.tab2list(filter.incl_index_table) |> Enum.sort(),
-      subquery_shapes: :ets.tab2list(filter.subquery_shapes_table) |> Enum.sort(),
+      subquery_cond: :ets.tab2list(filter.subquery_cond_table) |> Enum.sort(),
       subquery_index: :ets.tab2list(filter.subquery_index) |> Enum.sort()
     }
   end
@@ -1015,6 +1015,114 @@ defmodule Electric.Shapes.FilterTest do
       }
 
       assert Filter.affected_shapes(filter, update_into_shape) == MapSet.new(["shape1"])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS child (id INT PRIMARY KEY, par_id INT REFERENCES parent(id))"
+         ]
+    test "seeded subquery shape reached via non-subquery indexes is still verified against the full predicate",
+         %{inspector: inspector} do
+      {:ok, shape} =
+        Shape.new("child",
+          inspector: inspector,
+          where: "par_id = 7 AND id IN (SELECT id FROM parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      Filter.SubqueryIndex.add_value(index, "shape1", root_table, subquery_ref, 0, 1)
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      wrong_subquery_value = %NewRecord{
+        relation: {"public", "child"},
+        record: %{"id" => "99", "par_id" => "7"}
+      }
+
+      assert Filter.affected_shapes(filter, wrong_subquery_value) == MapSet.new([])
+
+      matching_record = %NewRecord{
+        relation: {"public", "child"},
+        record: %{"id" => "1", "par_id" => "7"}
+      }
+
+      assert Filter.affected_shapes(filter, matching_record) == MapSet.new(["shape1"])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS child (id INT PRIMARY KEY, par_id INT REFERENCES parent(id))"
+         ]
+    test "subquery positions are isolated per shape even when DNF positions overlap", %{
+      inspector: inspector
+    } do
+      {:ok, shape1} =
+        Shape.new("child",
+          inspector: inspector,
+          where: "id IN (SELECT id FROM parent)"
+        )
+
+      {:ok, shape2} =
+        Shape.new("child",
+          inspector: inspector,
+          where: "par_id IN (SELECT id FROM parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape1)
+        |> Filter.add_shape("shape2", shape2)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape1.root_table
+
+      Filter.SubqueryIndex.add_value(index, "shape1", root_table, subquery_ref, 0, 1)
+      Filter.SubqueryIndex.add_value(index, "shape2", root_table, subquery_ref, 0, 1)
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+      Filter.SubqueryIndex.mark_ready(index, "shape2", root_table)
+
+      change = %NewRecord{
+        relation: {"public", "child"},
+        record: %{"id" => "50", "par_id" => "1"}
+      }
+
+      assert Filter.affected_shapes(filter, change) == MapSet.new(["shape2"])
+    end
+
+    @tag with_sql: [
+           "CREATE TABLE IF NOT EXISTS parent (id INT PRIMARY KEY)",
+           "CREATE TABLE IF NOT EXISTS child (id INT PRIMARY KEY, par_id INT REFERENCES parent(id))"
+         ]
+    test "remove_shape cleans up subquery index metadata and values", %{inspector: inspector} do
+      {:ok, shape} =
+        Shape.new("child",
+          inspector: inspector,
+          where: "id IN (SELECT id FROM parent)"
+        )
+
+      filter =
+        Filter.new()
+        |> Filter.add_shape("shape1", shape)
+
+      index = Filter.subquery_index(filter)
+      subquery_ref = ["$sublink", "0"]
+      root_table = shape.root_table
+
+      Filter.SubqueryIndex.add_value(index, "shape1", root_table, subquery_ref, 0, 1)
+      Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
+
+      assert :ets.tab2list(index) != []
+
+      Filter.remove_shape(filter, "shape1")
+
+      assert :ets.tab2list(index) == []
     end
   end
 end

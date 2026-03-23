@@ -23,7 +23,6 @@ defmodule Electric.Shapes.Filter do
   alias Electric.Shapes.Filter.SubqueryIndex
   alias Electric.Shapes.Filter.WhereCondition
   alias Electric.Shapes.Shape
-  alias Electric.Shapes.WhereClause
   alias Electric.Telemetry.OpenTelemetry
 
   require Logger
@@ -34,7 +33,7 @@ defmodule Electric.Shapes.Filter do
     :where_cond_table,
     :eq_index_table,
     :incl_index_table,
-    :subquery_shapes_table,
+    :subquery_cond_table,
     :subquery_index
   ]
 
@@ -49,7 +48,7 @@ defmodule Electric.Shapes.Filter do
       where_cond_table: :ets.new(:filter_where, [:set, :private]),
       eq_index_table: :ets.new(:filter_eq, [:set, :private]),
       incl_index_table: :ets.new(:filter_incl, [:set, :private]),
-      subquery_shapes_table: :ets.new(:filter_subquery, [:set, :private]),
+      subquery_cond_table: :ets.new(:filter_subquery_cond, [:set, :private]),
       subquery_index: SubqueryIndex.new(Keyword.take(opts, [:stack_id]))
     }
   end
@@ -79,31 +78,31 @@ defmodule Electric.Shapes.Filter do
     where_cond_id = get_or_create_table_condition(filter, shape.root_table)
 
     WhereCondition.add_shape(filter, where_cond_id, shape_id, shape.where)
-    maybe_track_subquery_shape(filter, shape_id, shape)
+    maybe_register_subquery_shape(filter, shape_id, shape)
 
     filter
   end
 
-  defp maybe_track_subquery_shape(
-         %Filter{subquery_shapes_table: table, subquery_index: index},
+  defp maybe_register_subquery_shape(
+         %Filter{subquery_index: index},
          shape_id,
          %Shape{shape_dependencies: [_ | _], root_table: root_table} = shape
        ) do
-    :ets.insert(table, {{root_table, shape_id}, true})
-    maybe_register_subquery_index(index, shape_id, root_table, shape)
-  end
+    try do
+      case DnfPlan.compile(shape) do
+        {:ok, plan} ->
+          SubqueryIndex.register_shape(index, shape_id, root_table, plan)
 
-  defp maybe_track_subquery_shape(_filter, _shape_id, _shape), do: :ok
-
-  defp maybe_register_subquery_index(index, shape_id, root_table, shape) do
-    case DnfPlan.compile(shape) do
-      {:ok, plan} ->
-        SubqueryIndex.register_shape(index, shape_id, root_table, plan)
-
+        _ ->
+          SubqueryIndex.register_fallback_shape(index, shape_id, root_table)
+      end
+    rescue
       _ ->
-        :ok
+        SubqueryIndex.register_fallback_shape(index, shape_id, root_table)
     end
   end
+
+  defp maybe_register_subquery_shape(_filter, _shape_id, _shape), do: :ok
 
   defp get_or_create_table_condition(filter, table_name) do
     case :ets.lookup(filter.tables_table, table_name) do
@@ -133,22 +132,21 @@ defmodule Electric.Shapes.Filter do
       :ok -> :ok
     end
 
-    maybe_untrack_subquery_shape(filter, shape_id, shape)
+    maybe_unregister_subquery_shape(filter, shape_id, shape)
     :ets.delete(filter.shapes_table, shape_id)
 
     filter
   end
 
-  defp maybe_untrack_subquery_shape(
-         %Filter{subquery_shapes_table: table, subquery_index: index},
+  defp maybe_unregister_subquery_shape(
+         %Filter{subquery_index: index},
          shape_id,
          %Shape{shape_dependencies: [_ | _], root_table: root_table}
        ) do
-    :ets.delete(table, {root_table, shape_id})
     SubqueryIndex.unregister_shape(index, shape_id, root_table)
   end
 
-  defp maybe_untrack_subquery_shape(_filter, _shape_id, _shape), do: :ok
+  defp maybe_unregister_subquery_shape(_filter, _shape_id, _shape), do: :ok
 
   @doc """
   Returns the shape IDs for all shapes that have been added to the filter
@@ -211,73 +209,25 @@ defmodule Electric.Shapes.Filter do
   end
 
   defp shapes_affected_by_record(filter, table_name, record) do
-    from_where_condition =
+    candidates_from_where_condition =
       case :ets.lookup(filter.tables_table, table_name) do
         [] ->
           MapSet.new()
 
         [{_, where_cond_id}] ->
-          WhereCondition.affected_shapes(filter, where_cond_id, record)
+          WhereCondition.affected_shapes(filter, where_cond_id, table_name, record)
       end
 
-    from_subquery_index =
-      subquery_index_candidates(filter, table_name, record)
-
-    MapSet.union(from_where_condition, from_subquery_index)
-  end
-
-  # Use the reverse index to find candidate subquery shapes, then verify
-  # each candidate against the full WHERE clause for exact correctness.
-  # Fallback shapes (not yet seeded) pass through without verification.
-  defp subquery_index_candidates(
-         %Filter{subquery_index: index} = filter,
-         table_name,
-         record
-       ) do
-    candidates = SubqueryIndex.candidates_for_record(index, table_name, record)
-
-    if MapSet.size(candidates) == 0 do
-      MapSet.new()
-    else
-      fallbacks = SubqueryIndex.fallback_shapes(index, table_name)
-
-      # Verify non-fallback candidates against the full WHERE clause
-      for shape_id <- candidates,
-          # Fallback shapes pass through without verification
-          MapSet.member?(fallbacks, shape_id) or
-            verify_candidate(filter, shape_id, record),
-          into: MapSet.new() do
-        shape_id
-      end
-    end
-  end
-
-  defp verify_candidate(%Filter{subquery_index: index} = filter, shape_id, record) do
-    case get_shape(filter, shape_id) do
-      nil ->
-        false
-
-      shape ->
-        subquery_member? = WhereClause.subquery_member_from_index(index, shape_id)
-        WhereClause.includes_record?(shape.where, record, subquery_member?)
-    end
+    candidates_from_where_condition
   end
 
   defp all_shape_ids(%Filter{} = filter) do
-    from_where_conditions =
-      :ets.foldl(
-        fn {_table_name, where_cond_id}, acc ->
-          MapSet.union(acc, WhereCondition.all_shape_ids(filter, where_cond_id))
-        end,
-        MapSet.new(),
-        filter.tables_table
-      )
-
-    MapSet.union(
-      from_where_conditions,
-      filter.subquery_shapes_table
-      |> :ets.select([{{{:_, :"$1"}, :_}, [], [:"$1"]}])
-      |> MapSet.new()
+    :ets.foldl(
+      fn {_table_name, where_cond_id}, acc ->
+        MapSet.union(acc, WhereCondition.all_shape_ids(filter, where_cond_id))
+      end,
+      MapSet.new(),
+      filter.tables_table
     )
   end
 
@@ -288,13 +238,7 @@ defmodule Electric.Shapes.Filter do
         [{_, where_cond_id}] -> WhereCondition.all_shape_ids(filter, where_cond_id)
       end
 
-    MapSet.union(from_where_condition, subquery_shape_ids_for_table(filter, table_name))
-  end
-
-  defp subquery_shape_ids_for_table(%Filter{subquery_shapes_table: table}, table_name) do
-    table
-    |> :ets.select([{{{table_name, :"$1"}, :_}, [], [:"$1"]}])
-    |> MapSet.new()
+    from_where_condition
   end
 
   @doc """

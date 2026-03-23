@@ -215,7 +215,13 @@ defmodule Electric.Shapes.Filter.Indexes.InclusionIndex do
   defp node_empty?(%{keys: [], condition_id: nil}), do: true
   defp node_empty?(_), do: false
 
-  def affected_shapes(%Filter{incl_index_table: table} = filter, condition_id, field, record) do
+  def affected_shapes(
+        %Filter{incl_index_table: table} = filter,
+        condition_id,
+        field,
+        table_name,
+        record
+      ) do
     case :ets.lookup(table, {:type, condition_id, field}) do
       [] ->
         MapSet.new()
@@ -233,6 +239,7 @@ defmodule Electric.Shapes.Filter.Indexes.InclusionIndex do
               table: table,
               condition_id: condition_id,
               field: field,
+              table_name: table_name,
               record: record
             }
 
@@ -264,7 +271,7 @@ defmodule Electric.Shapes.Filter.Indexes.InclusionIndex do
   defp shapes_affected_by_node(_ctx, %{condition_id: nil}), do: nil
 
   defp shapes_affected_by_node(ctx, %{condition_id: condition_id}) do
-    WhereCondition.affected_shapes(ctx.filter, condition_id, ctx.record)
+    WhereCondition.affected_shapes(ctx.filter, condition_id, ctx.table_name, ctx.record, false)
   end
 
   # key matches value, so check the child then continue with the rest

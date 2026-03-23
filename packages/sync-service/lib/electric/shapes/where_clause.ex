@@ -3,6 +3,25 @@ defmodule Electric.Shapes.WhereClause do
   alias Electric.Replication.Eval.Runner
   alias Electric.Shapes.Filter.SubqueryIndex
 
+  @spec includes_record_result(
+          Electric.Replication.Eval.Expr.t() | nil,
+          map(),
+          ([String.t()], term() -> boolean())
+        ) :: {:ok, boolean()} | :error
+  def includes_record_result(where_clause, record, subquery_member? \\ fn _, _ -> false end)
+  def includes_record_result(nil = _where_clause, _record, _), do: {:ok, true}
+
+  def includes_record_result(where_clause, record, subquery_member?)
+      when is_function(subquery_member?, 2) do
+    with {:ok, refs} <- Runner.record_to_ref_values(where_clause.used_refs, record),
+         {:ok, evaluated} <-
+           Runner.execute(where_clause, refs, subquery_member?: subquery_member?) do
+      {:ok, not is_nil(evaluated) and evaluated != false}
+    else
+      _ -> :error
+    end
+  end
+
   @spec includes_record?(Electric.Replication.Eval.Expr.t() | nil, map(), ([String.t()], term() ->
                                                                              boolean())) ::
           boolean()
@@ -11,12 +30,9 @@ defmodule Electric.Shapes.WhereClause do
 
   def includes_record?(where_clause, record, subquery_member?)
       when is_function(subquery_member?, 2) do
-    with {:ok, refs} <- Runner.record_to_ref_values(where_clause.used_refs, record),
-         {:ok, evaluated} <-
-           Runner.execute(where_clause, refs, subquery_member?: subquery_member?) do
-      if is_nil(evaluated), do: false, else: evaluated
-    else
-      _ -> false
+    case includes_record_result(where_clause, record, subquery_member?) do
+      {:ok, included?} -> included?
+      :error -> false
     end
   end
 

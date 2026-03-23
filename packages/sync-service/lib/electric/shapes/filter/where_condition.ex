@@ -18,8 +18,10 @@ defmodule Electric.Shapes.Filter.WhereCondition do
   alias Electric.Replication.Eval.Parser.Const
   alias Electric.Replication.Eval.Parser.Func
   alias Electric.Replication.Eval.Parser.Ref
+  alias Electric.Replication.Eval.Parser.RowExpr
   alias Electric.Shapes.Filter
   alias Electric.Shapes.Filter.Index
+  alias Electric.Shapes.Filter.SubqueryIndex
   alias Electric.Shapes.WhereClause
   alias Electric.Telemetry.OpenTelemetry
 
@@ -103,6 +105,22 @@ defmodule Electric.Shapes.Filter.WhereCondition do
     %{operation: "@>", field: field, type: type, value: [value], and_where: nil}
   end
 
+  defp optimise_where(%Func{name: "sublink_membership_check"} = subquery) do
+    if simple_subquery_testexpr?(subquery) do
+      %{operation: "subquery", field: "$subquery", and_where: nil}
+    else
+      :not_optimised
+    end
+  end
+
+  defp optimise_where(%Func{name: "not", args: [%Func{name: "sublink_membership_check"} = subquery]}) do
+    if simple_subquery_testexpr?(subquery) do
+      %{operation: "subquery", field: "$subquery", and_where: nil}
+    else
+      :not_optimised
+    end
+  end
+
   # field IN (const1, const2, ...) → reuse = index with multiple values
   defp optimise_where(%Func{name: "or"} = expr) do
     case flatten_or_equalities(expr) do
@@ -116,10 +134,10 @@ defmodule Electric.Shapes.Filter.WhereCondition do
 
   defp optimise_where(%Func{name: "and", args: [arg1, arg2]}) do
     case {optimise_where(arg1), optimise_where(arg2)} do
-      {%{operation: op, and_where: nil} = params, _} when op in ["=", "@>", "in"] ->
+      {%{operation: op, and_where: nil} = params, _} when op in ["=", "@>", "in", "subquery"] ->
         %{params | and_where: where_expr(arg2)}
 
-      {_, %{operation: op, and_where: nil} = params} when op in ["=", "@>", "in"] ->
+      {_, %{operation: op, and_where: nil} = params} when op in ["=", "@>", "in", "subquery"] ->
         %{params | and_where: where_expr(arg1)}
 
       _ ->
@@ -131,6 +149,7 @@ defmodule Electric.Shapes.Filter.WhereCondition do
 
   # "in" shares the EqualityIndex with "=", so use the same index key
   defp index_key("in"), do: "="
+  defp index_key("subquery"), do: "$subquery"
   defp index_key(op), do: op
 
   defp where_expr(eval) do
@@ -232,11 +251,22 @@ defmodule Electric.Shapes.Filter.WhereCondition do
     :ok
   end
 
-  def affected_shapes(%Filter{where_cond_table: table} = filter, condition_id, record) do
-    MapSet.union(
-      indexed_shapes_affected(filter, condition_id, record),
-      other_shapes_affected(filter, table, condition_id, record)
-    )
+  def affected_shapes(%Filter{} = filter, condition_id, table_name, record) do
+    affected_shapes(filter, condition_id, table_name, record, true)
+  end
+
+  def affected_shapes(%Filter{where_cond_table: table} = filter, condition_id, table_name, record, include_fallback?) do
+    affected =
+      MapSet.union(
+        indexed_shapes_affected(filter, condition_id, table_name, record),
+        other_shapes_affected(filter, table, condition_id, table_name, record)
+      )
+
+    if include_fallback? do
+      MapSet.union(affected, SubqueryIndex.fallback_shapes(filter.subquery_index, table_name))
+    else
+      affected
+    end
   rescue
     error ->
       Logger.error("""
@@ -248,7 +278,12 @@ defmodule Electric.Shapes.Filter.WhereCondition do
       all_shape_ids(filter, condition_id)
   end
 
-  defp indexed_shapes_affected(%Filter{where_cond_table: table} = filter, condition_id, record) do
+  defp indexed_shapes_affected(
+         %Filter{where_cond_table: table} = filter,
+         condition_id,
+         table_name,
+         record
+       ) do
     OpenTelemetry.with_child_span(
       "filter.filter_using_indexes",
       [],
@@ -258,7 +293,7 @@ defmodule Electric.Shapes.Filter.WhereCondition do
 
         index_keys
         |> Enum.map(fn {field, operation} ->
-          Index.affected_shapes(filter, condition_id, field, operation, record)
+          Index.affected_shapes(filter, condition_id, table_name, field, operation, record)
         end)
         |> Enum.reduce(MapSet.new(), &MapSet.union(&1, &2))
       end
@@ -269,6 +304,7 @@ defmodule Electric.Shapes.Filter.WhereCondition do
          %Filter{subquery_index: index} = _filter,
          table,
          condition_id,
+         _table_name,
          record
        ) do
     [{_, {_index_keys, other_shapes}}] = :ets.lookup(table, condition_id)
@@ -278,16 +314,31 @@ defmodule Electric.Shapes.Filter.WhereCondition do
       [shape_count: map_size(other_shapes)],
       fn ->
         for {shape_id, where} <- other_shapes,
-            WhereClause.includes_record?(
-              where,
-              record,
-              WhereClause.subquery_member_from_index(index, shape_id)
-            ),
+            other_shape_matches?(index, shape_id, where, record),
             into: MapSet.new() do
           shape_id
         end
       end
     )
+  end
+
+  defp other_shape_matches?(index, shape_id, where, record) do
+    case WhereClause.includes_record_result(
+           where,
+           record,
+           WhereClause.subquery_member_from_index(index, shape_id)
+         ) do
+      {:ok, included?} -> included?
+      :error -> true
+    end
+  end
+
+  defp simple_subquery_testexpr?(%Func{name: "sublink_membership_check", args: [testexpr, _ref]}) do
+    case testexpr do
+      %Ref{path: [_field]} -> true
+      %RowExpr{elements: elements} -> Enum.all?(elements, &match?(%Ref{path: [_]}, &1))
+      _ -> false
+    end
   end
 
   def all_shape_ids(%Filter{where_cond_table: table} = filter, condition_id) do
