@@ -8,11 +8,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   alias Electric.Replication.Changes.Transaction
   alias Electric.Replication.Eval
   alias Electric.Replication.Eval.Walker
-  alias Electric.Shapes.Consumer.Subqueries.Buffering
-  alias Electric.Shapes.Consumer.Subqueries.MoveQueue
   alias Electric.Shapes.Consumer.Subqueries.QueryRow
-  alias Electric.Shapes.Consumer.Subqueries.Steady
-  alias Electric.Shapes.Consumer.Subqueries.StateMachine
   alias Electric.Shapes.DnfPlan
   alias Electric.Shapes.Querying
   alias Electric.Shapes.Shape
@@ -21,94 +17,21 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   @null_sentinel "NULL"
 
   @type move_value() :: {term(), term()}
-  @type queue_op() :: {:move_in, move_value()} | {:move_out, move_value()}
   @type move_out_control() :: %{headers: %{event: String.t(), patterns: [map()]}}
-  @type sm_action() ::
-          {:store, [Changes.change() | QueryRow.t()]}
-          | {:control, map()}
-          | {:truncate, term()}
-          | :shutdown
-  @type action() ::
-          sm_action() | :start_move_in_query | {:flush, term()}
 
   def value_prefix, do: @value_prefix
   def null_sentinel, do: @null_sentinel
-
-  @spec new(keyword() | map()) :: Steady.t()
-  def new(opts) when is_list(opts) or is_map(opts) do
-    opts = Map.new(opts)
-
-    stack_id = fetch_opt!(opts, :stack_id)
-
-    %Steady{
-      shape: fetch_opt!(opts, :shape),
-      stack_id: stack_id,
-      shape_handle: fetch_opt!(opts, :shape_handle),
-      dnf_plan: fetch_opt!(opts, :dnf_plan),
-      views: Map.get(opts, :views, %{}),
-      dependency_handle_to_ref: Map.get(opts, :dependency_handle_to_ref, %{}),
-      latest_seen_lsn: Map.get(opts, :latest_seen_lsn),
-      queue: MoveQueue.new(),
-      buffer_max_transactions:
-        Map.get(opts, :buffer_max_transactions,
-          Electric.Config.default(:subquery_buffer_max_transactions)
-        )
-    }
-  end
-
-  @spec handle_event(StateMachine.t(), term()) ::
-          {[action()], StateMachine.t()}
-  def handle_event(state, event) do
-    {actions, new_state} = StateMachine.handle_event(state, event)
-    actions = actions ++ flush_actions(state, new_state, event)
-    maybe_start_move_in_query(actions, new_state)
-  end
-
-  # Same Buffering state (same move_in_values before and after) → no flush needed
-  defp flush_actions(
-         %Buffering{move_in_values: move_in_values},
-         %Buffering{move_in_values: move_in_values},
-         _event
-       ),
-       do: []
-
-  # Was Buffering, now different (splice happened or new move-in) → flush based on buffered txns
-  defp flush_actions(%Buffering{} = prev_state, _new_state, event) do
-    buffered_txns =
-      case event do
-        %Transaction{} = txn -> prev_state.buffered_txns ++ [txn]
-        _ -> prev_state.buffered_txns
-      end
-
-    case buffered_txns do
-      [] -> []
-      txns -> [{:flush, txns |> List.last() |> Map.fetch!(:last_log_offset)}]
-    end
-  end
-
-  # Steady + Transaction → flush with txn offset
-  defp flush_actions(_prev_state, _new_state, %Transaction{last_log_offset: last_log_offset}),
-    do: [{:flush, last_log_offset}]
-
-  # Everything else → no flush
-  defp flush_actions(_prev_state, _new_state, _event), do: []
-
-  defp maybe_start_move_in_query(actions, %Buffering{query_started?: false} = state) do
-    {actions ++ [:start_move_in_query], %{state | query_started?: true}}
-  end
-
-  defp maybe_start_move_in_query(actions, state), do: {actions, state}
 
   @spec normalize_global_lsn(Electric.Postgres.Lsn.t() | non_neg_integer()) ::
           Electric.Postgres.Lsn.t()
   def normalize_global_lsn(%Lsn{} = lsn), do: lsn
   def normalize_global_lsn(lsn) when is_integer(lsn), do: Lsn.from_integer(lsn)
 
-  @spec query_move_in_async(pid() | atom(), map(), StateMachine.t(), pid()) :: :ok
+  @spec query_move_in_async(pid() | atom(), map(), term(), pid()) :: :ok
   def query_move_in_async(
         supervisor,
         consumer_state,
-        %Buffering{} = buffering_state,
+        buffering_state,
         consumer_pid
       ) do
     {where, params} =
@@ -199,9 +122,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> then(&{tag_structure, &1})
   end
 
-  @spec convert_transaction(Transaction.t(), StateMachine.t(), map()) :: [
-          Changes.change()
-        ]
+  @spec convert_transaction(Transaction.t(), term(), map()) :: [Changes.change()]
   def convert_transaction(%Transaction{changes: changes}, %{shape: shape} = state, views) do
     changes
     |> Enum.flat_map(fn change ->
@@ -215,7 +136,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> mark_last_change()
   end
 
-  @spec validate_dependency_handle!(StateMachine.t(), term()) :: :ok
+  @spec validate_dependency_handle!(term(), term()) :: :ok
   def validate_dependency_handle!(%{dependency_handle_to_ref: mapping}, dep_handle) do
     unless Map.has_key?(mapping, dep_handle) do
       raise ArgumentError,
@@ -226,9 +147,7 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     :ok
   end
 
-  @spec make_move_out_control_message(StateMachine.t(), non_neg_integer(), [
-          move_value()
-        ]) ::
+  @spec make_move_out_control_message(term(), non_neg_integer(), [move_value()]) ::
           move_out_control()
   def make_move_out_control_message(
         %{dnf_plan: dnf_plan, stack_id: stack_id, shape_handle: shape_handle},
@@ -273,12 +192,5 @@ defmodule Electric.Shapes.Consumer.Subqueries do
   defp mark_last_change(changes) do
     {last, rest} = List.pop_at(changes, -1)
     rest ++ [%{last | last?: true}]
-  end
-
-  defp fetch_opt!(opts, key) do
-    case Map.fetch(opts, key) do
-      {:ok, value} -> value
-      :error -> raise ArgumentError, "missing required option #{inspect(key)}"
-    end
   end
 end

@@ -1145,7 +1145,15 @@ defmodule Electric.Shapes.FilterTest do
       root_table = shape.root_table
 
       # Seed membership with value 1 (parent id 1 matches the subquery "WHERE value = 'keep'")
-      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1]))
+      Filter.SubqueryIndex.seed_membership(
+        index,
+        "shape1",
+        root_table,
+        subquery_ref,
+        0,
+        MapSet.new([1])
+      )
+
       Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
 
       # parent_id=1 is in the subquery view, so NOT IN means this should NOT route
@@ -1196,7 +1204,15 @@ defmodule Electric.Shapes.FilterTest do
       root_table = shape.root_table
 
       # Seed the membership view with values {1, 2}
-      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1, 2]))
+      Filter.SubqueryIndex.seed_membership(
+        index,
+        "shape1",
+        root_table,
+        subquery_ref,
+        0,
+        MapSet.new([1, 2])
+      )
+
       Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
 
       # Only id matches (id=1, par_id=99) -> should route
@@ -1295,7 +1311,15 @@ defmodule Electric.Shapes.FilterTest do
       subquery_ref = ["$sublink", "0"]
       root_table = shape.root_table
 
-      Filter.SubqueryIndex.seed_membership(index, "shape1", root_table, subquery_ref, 0, MapSet.new([1, 2]))
+      Filter.SubqueryIndex.seed_membership(
+        index,
+        "shape1",
+        root_table,
+        subquery_ref,
+        0,
+        MapSet.new([1, 2])
+      )
+
       Filter.SubqueryIndex.mark_ready(index, "shape1", root_table)
 
       # Both conditions match -> route
@@ -1357,7 +1381,16 @@ defmodule Electric.Shapes.FilterTest do
       # Manually force fallback_s to stay on fallback (simulating unsupported)
       # by not calling mark_ready. indexed_s gets seeded and marked ready.
       subquery_ref = ["$sublink", "0"]
-      Filter.SubqueryIndex.seed_membership(index, "indexed_s", root_table, subquery_ref, 0, MapSet.new([1]))
+
+      Filter.SubqueryIndex.seed_membership(
+        index,
+        "indexed_s",
+        root_table,
+        subquery_ref,
+        0,
+        MapSet.new([1])
+      )
+
       Filter.SubqueryIndex.mark_ready(index, "indexed_s", root_table)
 
       assert Filter.SubqueryIndex.fallback?(index, "fallback_s", root_table)

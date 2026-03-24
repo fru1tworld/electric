@@ -55,8 +55,17 @@ defmodule Electric.Shapes.Filter.SubqueryIndexTest do
     testexpr_par = %Ref{path: ["par_id"], type: :int8}
     sublink_ref = %Ref{path: @subquery_ref, type: {:array, :int8}}
 
-    ast_id = %Func{name: "sublink_membership_check", args: [testexpr_id, sublink_ref], type: :bool}
-    ast_par = %Func{name: "sublink_membership_check", args: [testexpr_par, sublink_ref], type: :bool}
+    ast_id = %Func{
+      name: "sublink_membership_check",
+      args: [testexpr_id, sublink_ref],
+      type: :bool
+    }
+
+    ast_par = %Func{
+      name: "sublink_membership_check",
+      args: [testexpr_par, sublink_ref],
+      type: :bool
+    }
 
     %Electric.Shapes.DnfPlan{
       disjuncts: [],
@@ -218,7 +227,15 @@ defmodule Electric.Shapes.Filter.SubqueryIndexTest do
     test "removes candidate rows, membership, position metadata, and fallback", %{table: table} do
       plan = make_plan()
       SubqueryIndex.register_shape(table, "s1", @root_table, plan)
-      SubqueryIndex.seed_membership(table, "s1", @root_table, @subquery_ref, 0, MapSet.new([1, 2]))
+
+      SubqueryIndex.seed_membership(
+        table,
+        "s1",
+        @root_table,
+        @subquery_ref,
+        0,
+        MapSet.new([1, 2])
+      )
 
       # Verify data exists before unregister
       assert SubqueryIndex.has_positions?(table, "s1")

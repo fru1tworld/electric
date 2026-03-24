@@ -232,7 +232,8 @@ defmodule Electric.Shapes.Filter.SubqueryIndex do
   @spec candidates_for_record(t(), term(), map()) :: MapSet.t()
   def candidates_for_record(table, root_table, record) do
     indexed_candidates =
-      Enum.reduce(registered_positions(table, root_table), MapSet.new(), fn {position_id, meta}, acc ->
+      Enum.reduce(registered_positions(table, root_table), MapSet.new(), fn {position_id, meta},
+                                                                            acc ->
         candidates =
           case evaluate_position_lhs(meta, record) do
             {:ok, typed_value} ->

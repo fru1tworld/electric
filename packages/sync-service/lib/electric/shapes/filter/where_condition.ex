@@ -113,7 +113,10 @@ defmodule Electric.Shapes.Filter.WhereCondition do
     end
   end
 
-  defp optimise_where(%Func{name: "not", args: [%Func{name: "sublink_membership_check"} = subquery]}) do
+  defp optimise_where(%Func{
+         name: "not",
+         args: [%Func{name: "sublink_membership_check"} = subquery]
+       }) do
     if simple_subquery_testexpr?(subquery) do
       %{operation: "subquery", field: "$subquery", and_where: nil}
     else
@@ -255,7 +258,13 @@ defmodule Electric.Shapes.Filter.WhereCondition do
     affected_shapes(filter, condition_id, table_name, record, true)
   end
 
-  def affected_shapes(%Filter{where_cond_table: table} = filter, condition_id, table_name, record, include_fallback?) do
+  def affected_shapes(
+        %Filter{where_cond_table: table} = filter,
+        condition_id,
+        table_name,
+        record,
+        include_fallback?
+      ) do
     affected =
       MapSet.union(
         indexed_shapes_affected(filter, condition_id, table_name, record),

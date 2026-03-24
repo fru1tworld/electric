@@ -310,7 +310,10 @@ defmodule Electric.Integration.SubqueryDependencyUpdateTest do
 
         item3_inserts =
           Enum.filter(change_messages, fn msg ->
-            match?(%ChangeMessage{headers: %{operation: :insert}, value: %{"id" => "item-3"}}, msg)
+            match?(
+              %ChangeMessage{headers: %{operation: :insert}, value: %{"id" => "item-3"}},
+              msg
+            )
           end)
 
         assert length(item3_inserts) == 1,

@@ -22,7 +22,7 @@ defmodule Electric.Shapes.Consumer.State do
     :storage,
     :writer,
     initial_snapshot_state: InitialSnapshot.new(nil),
-    subquery_state: nil,
+    event_handler: nil,
     transaction_builder: TransactionBuilder.new(),
     buffer: [],
     txn_offset_mapping: [],

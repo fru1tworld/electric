@@ -1,12 +1,11 @@
 defmodule Electric.Shapes.Consumer do
   use GenServer, restart: :temporary
 
+  alias Electric.Shapes.Consumer.EventHandler
   alias Electric.Shapes.Consumer.InitialSnapshot
   alias Electric.Shapes.Consumer.PendingTxn
+  alias Electric.Shapes.Consumer.PlanExecutor
   alias Electric.Shapes.Consumer.State
-  alias Electric.Shapes.Consumer.Subqueries
-  alias Electric.Shapes.Consumer.Subqueries.NoSubqueries
-  alias Electric.Shapes.Consumer.Subqueries.QueryRow
   alias Electric.Shapes.DnfPlan
   alias Electric.Shapes.Filter.SubqueryIndex
 
@@ -367,37 +366,18 @@ defmodule Electric.Shapes.Consumer do
       "Consumer reacting to #{length(move_in)} move ins and #{length(move_out)} move outs from its #{dep_handle} dependency"
     end)
 
-    # Invalidate if subquery runtime was not initialized because the DNF plan
-    # failed to compile. All supported subquery shapes, including negated ones,
-    # should have an active subquery runtime.
-    if match?(%NoSubqueries{}, state.subquery_state) do
-      stop_and_clean(state)
-    else
-      {state, notification, _num_changes, _total_size} =
-        apply_subquery_event(
-          state,
-          {:materializer_changes, dep_handle, %{move_in: move_in, move_out: move_out}}
-        )
-
-      if notification do
-        :ok = notify_new_changes(state, notification)
-      end
-
-      {:noreply, state, state.hibernate_after}
-    end
+    handle_apply_event_result(
+      state,
+      apply_event(
+        state,
+        {:materializer_changes, dep_handle, %{move_in: move_in, move_out: move_out}}
+      )
+    )
   end
 
   def handle_info({:pg_snapshot_known, snapshot}, state) do
     Logger.debug(fn -> "Snapshot known for active move-in" end)
-
-    {state, notification, _num_changes, _total_size} =
-      apply_subquery_event(state, {:pg_snapshot_known, snapshot})
-
-    if notification do
-      :ok = notify_new_changes(state, notification)
-    end
-
-    {:noreply, state, state.hibernate_after}
+    handle_apply_event_result(state, apply_event(state, {:pg_snapshot_known, snapshot}))
   end
 
   def handle_info({:query_move_in_complete, rows, move_in_lsn}, state) do
@@ -405,14 +385,10 @@ defmodule Electric.Shapes.Consumer do
       "Consumer query move in complete for #{state.shape_handle} with #{length(rows)} rows"
     end)
 
-    {state, notification, _num_changes, _total_size} =
-      apply_subquery_event(state, {:query_move_in_complete, rows, move_in_lsn})
-
-    if notification do
-      :ok = notify_new_changes(state, notification)
-    end
-
-    {:noreply, state, state.hibernate_after}
+    handle_apply_event_result(
+      state,
+      apply_event(state, {:query_move_in_complete, rows, move_in_lsn})
+    )
   end
 
   def handle_info({:query_move_in_error, error, stacktrace}, state) do
@@ -534,13 +510,17 @@ defmodule Electric.Shapes.Consumer do
   end
 
   defp handle_event({:global_last_seen_lsn, _lsn} = event, state) do
-    {state, notification, _num_changes, _total_size} = apply_subquery_event(state, event)
+    case apply_event(state, event) do
+      {:stop, reason} ->
+        handle_event_stop(state, reason)
 
-    if notification do
-      :ok = notify_new_changes(state, notification)
+      {state, notification, _num_changes, _total_size} ->
+        if notification do
+          :ok = notify_new_changes(state, notification)
+        end
+
+        state
     end
-
-    state
   end
 
   defp handle_event(%TransactionFragment{} = txn_fragment, state) do
@@ -862,157 +842,94 @@ defmodule Electric.Shapes.Consumer do
   defp do_handle_txn(%Transaction{} = txn, state) do
     timestamp = System.monotonic_time()
 
-    {state, notification, num_changes, total_size} =
-      apply_subquery_event(state, txn, default_xid: txn.xid)
+    case apply_event(state, txn) do
+      {:stop, reason} ->
+        handle_event_stop(state, reason)
 
-    if notification do
-      :ok = notify_new_changes(state, notification)
+      {state, notification, num_changes, total_size} ->
+        if notification do
+          :ok = notify_new_changes(state, notification)
 
-      OpenTelemetry.add_span_attributes(%{
-        num_bytes: total_size,
-        actual_num_changes: num_changes
-      })
+          OpenTelemetry.add_span_attributes(%{
+            num_bytes: total_size,
+            actual_num_changes: num_changes
+          })
 
-      lag = calculate_replication_lag(txn.commit_timestamp)
-      OpenTelemetry.add_span_attributes(replication_lag: lag)
+          lag = calculate_replication_lag(txn.commit_timestamp)
+          OpenTelemetry.add_span_attributes(replication_lag: lag)
 
-      Electric.Telemetry.OpenTelemetry.execute(
-        [:electric, :storage, :transaction_stored],
-        %{
-          duration: System.monotonic_time() - timestamp,
-          bytes: total_size,
-          count: 1,
-          operations: num_changes,
-          replication_lag: lag
-        },
-        Map.new(State.telemetry_attrs(state))
-      )
+          Electric.Telemetry.OpenTelemetry.execute(
+            [:electric, :storage, :transaction_stored],
+            %{
+              duration: System.monotonic_time() - timestamp,
+              bytes: total_size,
+              count: 1,
+              operations: num_changes,
+              replication_lag: lag
+            },
+            Map.new(State.telemetry_attrs(state))
+          )
 
-      state
-    else
-      state
+          state
+        else
+          state
+        end
     end
   end
 
-  defp apply_subquery_event(state, event, opts \\ []) do
-    old_subquery_state = state.subquery_state
-    {actions, subquery_state} = Subqueries.handle_event(state.subquery_state, event)
+  defp handle_apply_event_result(state, {:stop, reason}) do
+    state = handle_event_stop(state, reason)
 
-    state = %{state | subquery_state: subquery_state}
-    update_subquery_index_from_state_change(state, old_subquery_state, subquery_state)
-    previous_offset = state.latest_offset
+    if state.terminating? do
+      {:noreply, state, {:continue, :stop_and_clean}}
+    else
+      stop_and_clean(state)
+    end
+  end
 
-    {state, num_changes, total_size, _latest_written} =
-      Enum.reduce(actions, {state, 0, 0, nil}, fn
-        {:store, items}, {state, num_changes, total_size, _latest_written} ->
-          case write_items_to_log(state, items, opts) do
-            {state, nil, 0, 0} ->
-              {state, num_changes, total_size, nil}
+  defp handle_apply_event_result(_old_state, {state, notification, _num_changes, _total_size}) do
+    if notification do
+      :ok = notify_new_changes(state, notification)
+    end
 
-            {state, _range, new_changes, new_size} ->
-              {state, num_changes + new_changes, total_size + new_size, state.latest_offset}
+    {:noreply, state, state.hibernate_after}
+  end
+
+  defp apply_event(state, event) do
+    old_handler = state.event_handler
+
+    case EventHandler.handle_event(old_handler, event) do
+      {:stop, reason} ->
+        {:stop, reason}
+
+      {:ok, new_handler, plan} ->
+        state = %{state | event_handler: new_handler}
+        sync_subquery_index(state, old_handler, new_handler)
+        previous_offset = state.latest_offset
+
+        result = PlanExecutor.execute(plan, state)
+
+        notification =
+          if result.state.latest_offset != previous_offset do
+            {{previous_offset, result.state.latest_offset}, result.state.latest_offset}
           end
 
-        {:control, message}, {state, num_changes, total_size, latest_written} ->
-          {state, size, count} = append_control_message_output(state, 0, 0, message)
-          {state, num_changes + count, total_size + size, latest_written}
-
-        :start_move_in_query, {state, num_changes, total_size, latest_written} ->
-          start_move_in_query(state)
-          {state, num_changes, total_size, latest_written}
-
-        {:truncate, xid}, {state, _num_changes, _total_size, _latest_written} ->
-          state = handle_txn_with_truncate(xid, state)
-          {state, 0, 0, nil}
-
-        :shutdown, {state, _num_changes, _total_size, _latest_written} ->
-          Logger.warning(
-            "Subquery buffer overflow for #{state.shape_handle} - terminating shape"
-          )
-
-          {mark_for_removal(state), 0, 0, nil}
-
-        {:flush, source_offset}, {state, num_changes, total_size, latest_written} ->
-          state =
-            if latest_written do
-              %{
-                state
-                | txn_offset_mapping:
-                    state.txn_offset_mapping ++ [{latest_written, source_offset}]
-              }
-            else
-              consider_flushed(state, source_offset)
-            end
-
-          {state, num_changes, total_size, latest_written}
-      end)
-
-    notification =
-      if state.latest_offset != previous_offset do
-        {{previous_offset, state.latest_offset}, state.latest_offset}
-      end
-
-    {state, notification, num_changes, total_size}
+        {result.state, notification, result.num_changes, result.total_size}
+    end
   end
 
-  defp start_move_in_query(state) do
-    supervisor = Electric.ProcessRegistry.name(state.stack_id, Electric.StackTaskSupervisor)
-    Subqueries.query_move_in_async(supervisor, state, state.subquery_state, self())
+  defp handle_event_stop(state, {:truncate, xid}) do
+    handle_txn_with_truncate(xid, state)
   end
 
-  defp write_items_to_log(state, [], _opts), do: {state, nil, 0, 0}
-
-  defp write_items_to_log(state, items, opts) do
-    previous_offset = state.latest_offset
-
-    {lines, total_size, state} =
-      Enum.reduce(items, {[], 0, state}, fn item, {lines, size, state} ->
-        case item do
-          %QueryRow{key: key, json: json} ->
-            json = IO.iodata_to_binary(json)
-            offset = LogOffset.increment(state.latest_offset)
-            line = {offset, key, :insert, json}
-            {lines ++ [line], size + byte_size(json), %{state | latest_offset: offset}}
-
-          change
-          when is_struct(change, Changes.NewRecord) or
-                 is_struct(change, Changes.UpdatedRecord) or
-                 is_struct(change, Changes.DeletedRecord) ->
-            {new_lines, line_size} = change_to_log_lines(change, opts[:default_xid], state.shape)
-            last_offset = new_lines |> List.last() |> elem(0)
-
-            {lines ++ new_lines, size + line_size, %{state | latest_offset: last_offset}}
-        end
-      end)
-
-    writer = ShapeCache.Storage.append_to_log!(lines, state.writer)
-    state = %{state | writer: writer}
-    {state, {previous_offset, state.latest_offset}, length(lines), total_size}
+  defp handle_event_stop(state, :unsupported_subquery) do
+    mark_for_removal(state)
   end
 
-  defp append_control_message_output(state, size, count, control_message) do
-    encoded = Jason.encode!(control_message)
+  defp handle_event_stop(state, :buffer_overflow) do
+    Logger.warning("Subquery buffer overflow for #{state.shape_handle} - terminating shape")
 
-    {{_, offset}, writer} =
-      ShapeCache.Storage.append_control_message!(encoded, state.writer)
-
-    {%{state | writer: writer, latest_offset: offset}, size + byte_size(encoded), count + 1}
-  end
-
-  defp change_to_log_lines(change, xid, shape) do
-    lines =
-      change
-      |> LogItems.from_change(
-        xid,
-        Shape.pk(shape, change.relation),
-        shape.replica
-      )
-      |> Enum.map(fn {offset, %{key: key} = log_item} ->
-        {offset, key, log_item.headers.operation, Jason.encode!(log_item)}
-      end)
-
-    size = Enum.reduce(lines, 0, fn {_, _, _, json}, acc -> acc + byte_size(json) end)
-    {lines, size}
+    mark_for_removal(state)
   end
 
   defp handle_txn_with_truncate(xid, state) do
@@ -1201,37 +1118,47 @@ defmodule Electric.Shapes.Consumer do
         # Seed the reverse index with initial membership
         seed_subquery_index(state, views)
 
-        %{
-          state
-          | subquery_state:
-              Subqueries.new(
-                shape: state.shape,
-                stack_id: state.stack_id,
-                shape_handle: state.shape_handle,
-                dnf_plan: dnf_plan,
-                views: views,
-                dependency_handle_to_ref: dep_handle_to_ref,
-                buffer_max_transactions:
-                  Electric.StackConfig.lookup(
-                    state.stack_id,
-                    :subquery_buffer_max_transactions,
-                    Electric.Config.default(:subquery_buffer_max_transactions)
-                  )
+        handler =
+          %EventHandler.Subqueries.Steady{
+            shape: state.shape,
+            stack_id: state.stack_id,
+            shape_handle: state.shape_handle,
+            dnf_plan: dnf_plan,
+            views: views,
+            dependency_handle_to_ref: dep_handle_to_ref,
+            buffer_max_transactions:
+              Electric.StackConfig.lookup(
+                state.stack_id,
+                :subquery_buffer_max_transactions,
+                Electric.Config.default(:subquery_buffer_max_transactions)
               )
-        }
+          }
+
+        %{state | event_handler: handler}
 
       _other ->
-        # :no_subqueries or {:error, _} - no subquery runtime needed
-        initialize_no_subqueries(state)
+        # :no_subqueries or {:error, _} - use unsupported handler since deps exist but plan failed
+        initialize_unsupported_subquery(state)
     end
   end
 
-  defp initialize_subquery_runtime(state), do: initialize_no_subqueries(state)
+  defp initialize_subquery_runtime(state), do: initialize_default_handler(state)
 
-  defp initialize_no_subqueries(state) do
+  defp initialize_default_handler(state) do
     %{
       state
-      | subquery_state: %NoSubqueries{
+      | event_handler: %EventHandler.Default{
+          shape: state.shape,
+          stack_id: state.stack_id,
+          shape_handle: state.shape_handle
+        }
+    }
+  end
+
+  defp initialize_unsupported_subquery(state) do
+    %{
+      state
+      | event_handler: %EventHandler.UnsupportedSubquery{
           shape: state.shape,
           stack_id: state.stack_id,
           shape_handle: state.shape_handle
@@ -1264,22 +1191,16 @@ defmodule Electric.Shapes.Consumer do
     end
   end
 
-  # Compare old and new subquery state views and update the index accordingly.
-  # For Steady states, we diff the exact views.
-  # For Steady->Buffering transitions, we use the conservative projection
-  # (union for positive, intersection for negated).
-  # For Buffering->Steady (splice), we diff from the buffering projection
-  # to the new steady exact view.
-  defp update_subquery_index_from_state_change(state, old_state, new_state) do
+  defp sync_subquery_index(state, old_handler, new_handler) do
     case SubqueryIndex.for_stack(state.stack_id) do
       nil -> :ok
-      index -> do_update_subquery_index(index, state, old_state, new_state)
+      index -> do_sync_subquery_index(index, state, old_handler, new_handler)
     end
   end
 
-  defp do_update_subquery_index(index, state, old_state, new_state) do
-    old_views = get_routing_views(old_state)
-    new_views = get_routing_views(new_state)
+  defp do_sync_subquery_index(index, state, old_handler, new_handler) do
+    old_views = EventHandler.routing_views(old_handler)
+    new_views = EventHandler.routing_views(new_handler)
 
     if old_views != new_views do
       root_table = state.shape.root_table
@@ -1304,39 +1225,6 @@ defmodule Electric.Shapes.Consumer do
 
     :ok
   end
-
-  # Get the routing-relevant views from a subquery state.
-  # In steady state: exact views.
-  # In buffering: conservative projection (union for positive deps).
-  defp get_routing_views(%Subqueries.Steady{views: views}), do: views
-
-  defp get_routing_views(%Subqueries.Buffering{
-         views_before_move: before,
-         views_after_move: after_move,
-         dnf_plan: plan,
-         trigger_dep_index: trigger_dep
-       }) do
-    # For the triggering dependency, use union (conservative for positive)
-    # or intersection (conservative for negated)
-    polarity = Map.get(plan.dependency_polarities, trigger_dep, :positive)
-
-    Map.merge(before, after_move, fn ref, before_view, after_view ->
-      dep_index = ref |> List.last() |> String.to_integer()
-
-      if dep_index == trigger_dep do
-        case polarity do
-          :positive -> MapSet.union(before_view, after_view)
-          :negated -> MapSet.intersection(before_view, after_view)
-        end
-      else
-        # Non-triggering dependencies: use the current view (same in both)
-        after_view
-      end
-    end)
-  end
-
-  defp get_routing_views(%NoSubqueries{}), do: %{}
-  defp get_routing_views(_), do: %{}
 
   defp all_materializers_alive?(state) do
     Enum.all?(state.shape.shape_dependencies_handles, fn shape_handle ->

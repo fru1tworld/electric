@@ -17,7 +17,12 @@ defmodule Electric.Shapes.Filter.Indexes.SubqueryIndex do
   alias Electric.Shapes.Filter.WhereCondition
 
   @spec add_shape(Filter.t(), reference(), term(), map()) :: :ok
-  def add_shape(%Filter{subquery_cond_table: table} = filter, condition_id, shape_id, optimisation) do
+  def add_shape(
+        %Filter{subquery_cond_table: table} = filter,
+        condition_id,
+        shape_id,
+        optimisation
+      ) do
     next_condition_id = make_ref()
     WhereCondition.init(filter, next_condition_id)
     WhereCondition.add_shape(filter, next_condition_id, shape_id, optimisation.and_where)
@@ -28,13 +33,20 @@ defmodule Electric.Shapes.Filter.Indexes.SubqueryIndex do
   end
 
   @spec remove_shape(Filter.t(), reference(), term(), map()) :: :deleted | :ok
-  def remove_shape(%Filter{subquery_cond_table: table} = filter, condition_id, shape_id, optimisation) do
+  def remove_shape(
+        %Filter{subquery_cond_table: table} = filter,
+        condition_id,
+        shape_id,
+        optimisation
+      ) do
     case :ets.lookup(table, {condition_id, shape_id}) do
       [] ->
         :deleted
 
       [{_, next_condition_id}] ->
-        _ = WhereCondition.remove_shape(filter, next_condition_id, shape_id, optimisation.and_where)
+        _ =
+          WhereCondition.remove_shape(filter, next_condition_id, shape_id, optimisation.and_where)
+
         :ets.delete(table, {condition_id, shape_id})
 
         if decrement_count(table, condition_id) == 0 do

@@ -76,7 +76,9 @@ defmodule Electric.Shapes.Filter.Indexes.EqualityIndex do
         record
       ) do
     case :ets.lookup(table, {:type, condition_id, field}) do
-      [] -> MapSet.new()
+      [] ->
+        MapSet.new()
+
       [{_, type}] ->
         affected_shapes_for_type(filter, table, condition_id, field, table_name, record, type)
     end
