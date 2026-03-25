@@ -1601,7 +1601,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["tag-abc"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["tag-abc"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111", "name" => "test"}
           },
@@ -1664,13 +1668,21 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["shared-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["shared-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
           %{
             "key" => "row-2",
-            "headers" => %{"operation" => "insert", "tags" => ["shared-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["shared-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_1",
             "value" => %{"id" => "2222"}
           },
@@ -1732,7 +1744,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["tag-A"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["tag-A"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
@@ -1794,7 +1810,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["old-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["old-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
@@ -1872,7 +1892,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["my-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["my-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
@@ -1883,7 +1907,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "delete", "tags" => ["my-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "delete",
+              "tags" => ["my-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "2_0",
             "value" => %{"id" => "1111"}
           },
@@ -1950,7 +1978,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["my-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["my-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111", "version" => "1"}
           },
@@ -2100,7 +2132,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["my-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["my-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111", "name" => "original"}
           },
@@ -2192,7 +2228,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["tag-A"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["tag-A"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
@@ -2280,7 +2320,11 @@ defmodule Electric.ClientTest do
         Jason.encode!([
           %{
             "key" => "row-1",
-            "headers" => %{"operation" => "insert", "tags" => ["my-tag"], "active_conditions" => [true]},
+            "headers" => %{
+              "operation" => "insert",
+              "tags" => ["my-tag"],
+              "active_conditions" => [true]
+            },
             "offset" => "1_0",
             "value" => %{"id" => "1111"}
           },
