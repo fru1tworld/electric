@@ -9,6 +9,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Default do
   alias Electric.Shapes.Consumer.Materializer
   alias Electric.Shapes.Consumer.Plan
   alias Electric.Shapes.Shape
+  alias Electric.Utils.ResultStream
 
   require Shape
 
@@ -34,31 +35,28 @@ defmodule Electric.Shapes.Consumer.EventHandler.Default do
       end
 
     result =
-      Enum.reduce_while(changes, [], fn change, acc ->
-        case change do
-          %Changes.TruncatedRelation{} ->
-            {:halt, {:truncate, xid}}
-
-          _ ->
-            converted =
-              Shape.convert_change(state.shape, change,
-                stack_id: state.stack_id,
-                shape_handle: state.shape_handle,
-                extra_refs: extra_refs
-              )
-
-            {:cont, acc ++ converted}
-        end
+      changes
+      |> Stream.map(fn
+        %Changes.TruncatedRelation{} -> {:error, :truncate}
+        change -> {:ok, change}
       end)
+      |> ResultStream.flat_map(
+        &Shape.convert_change(state.shape, &1,
+          stack_id: state.stack_id,
+          shape_handle: state.shape_handle,
+          extra_refs: extra_refs
+        )
+      )
+      |> ResultStream.to_list()
 
     case result do
-      {:truncate, _xid} ->
+      {:error, :truncate} ->
         {:stop, {:truncate, xid}}
 
-      [] ->
+      {:ok, []} ->
         {:ok, state, %Plan{ack_source_offset: last_log_offset}}
 
-      changes ->
+      {:ok, changes} ->
         plan = %Plan{
           log_ops: [%LogOp.AppendChanges{changes: mark_last_change(changes), default_xid: xid}],
           ack_source_offset: last_log_offset
