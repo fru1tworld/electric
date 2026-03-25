@@ -39,7 +39,6 @@ defmodule ElectricTelemetry.Processes do
       }
     end)
     # TODO: document process mem breakdown and be more systematic about reporting memory
-    # c.f. https://chatgpt.com/c/693ac84b-ae70-8325-8c6d-938ff6b22e98
     |> Enum.sort_by(fn mem_info -> -(mem_info.proc_mem + mem_info.binary_mem) end)
     |> Enum.take(count)
   end
