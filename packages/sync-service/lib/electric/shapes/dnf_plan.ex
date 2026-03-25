@@ -443,8 +443,17 @@ defmodule Electric.Shapes.DnfPlan do
 
         params =
           case values do
-            [] -> Enum.map(casts, fn _ -> [] end)
-            _ -> values |> Electric.Utils.unzip_any() |> Tuple.to_list()
+            [] ->
+              Enum.map(casts, fn _ -> [] end)
+
+            _ ->
+              values
+              |> Electric.Utils.unzip_any()
+              |> Tuple.to_list()
+              |> Enum.zip(col_types)
+              |> Enum.map(fn {col_vals, col_type} ->
+                Enum.map(col_vals, &value_to_postgrex(&1, col_type))
+              end)
           end
 
         sql =
@@ -458,8 +467,12 @@ defmodule Electric.Shapes.DnfPlan do
       {:array, element_type} ->
         type_cast = Electric.Replication.Eval.type_to_pg_cast(element_type)
         sql = "#{lhs_sql} = ANY ($#{pidx}::#{type_cast}[])"
-        {sql, [values], pidx + 1}
+        {sql, [Enum.map(values, &value_to_postgrex(&1, element_type))], pidx + 1}
     end
+  end
+
+  defp value_to_postgrex(value, type) do
+    Electric.Replication.Eval.value_to_postgrex(value, type)
   end
 
   defp lhs_sql_from_ast(%Func{name: "sublink_membership_check", args: [testexpr, _]}) do
