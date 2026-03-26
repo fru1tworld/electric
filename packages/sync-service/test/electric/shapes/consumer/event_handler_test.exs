@@ -110,7 +110,13 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
       dep_handle = dep_handle(handler)
 
       assert {:ok, %Buffering{} = handler,
-              %Plan{effects: [%Effect.SubscribeGlobalLsn{}, %Effect.StartMoveInQuery{}]}} =
+              %Plan{
+                effects: [
+                  %Effect.AddToSubqueryIndex{dep_index: 0, values: [{1, "1"}]},
+                  %Effect.SubscribeGlobalLsn{},
+                  %Effect.StartMoveInQuery{}
+                ]
+              }} =
                EventHandler.handle_event(
                  handler,
                  {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
@@ -374,6 +380,8 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                ],
                effects: [
                  %Effect.UnsubscribeGlobalLsn{},
+                 %Effect.RemoveFromSubqueryIndex{dep_index: 0, values: [{1, "1"}]},
+                 %Effect.AddToSubqueryIndex{dep_index: 0, values: [{2, "2"}]},
                  %Effect.SubscribeGlobalLsn{},
                  %Effect.StartMoveInQuery{}
                ]
@@ -682,39 +690,6 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
 
       assert {:stop, {:truncate, 1}} =
                EventHandler.handle_event(handler, txn(1, [child_truncate()]))
-    end
-  end
-
-  describe "routing_views/1" do
-    test "returns empty map for Default handler" do
-      handler = %EventHandler.Default{
-        shape: simple_shape(),
-        stack_id: "s",
-        shape_handle: "h"
-      }
-
-      assert %{} == EventHandler.routing_views(handler)
-    end
-
-    test "returns exact views for Steady handler" do
-      handler = new_handler(subquery_view: MapSet.new([1, 2]))
-      assert %{["$sublink", "0"] => view} = EventHandler.routing_views(handler)
-      assert view == MapSet.new([1, 2])
-    end
-
-    test "returns conservative projection for Buffering handler" do
-      handler = new_handler(subquery_view: MapSet.new([1]))
-      dep_handle = dep_handle(handler)
-
-      {:ok, %Buffering{} = handler, _plan} =
-        EventHandler.handle_event(
-          handler,
-          {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: []}}
-        )
-
-      views = EventHandler.routing_views(handler)
-      # For positive deps, buffering uses union of before and after
-      assert views[["$sublink", "0"]] == MapSet.new([1, 2])
     end
   end
 

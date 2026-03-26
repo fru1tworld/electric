@@ -15,4 +15,14 @@ defmodule Electric.Shapes.Consumer.Effect do
     @moduledoc false
     defstruct []
   end
+
+  defmodule AddToSubqueryIndex do
+    @moduledoc false
+    defstruct [:dep_index, :subquery_ref, :values]
+  end
+
+  defmodule RemoveFromSubqueryIndex do
+    @moduledoc false
+    defstruct [:dep_index, :subquery_ref, :values]
+  end
 end

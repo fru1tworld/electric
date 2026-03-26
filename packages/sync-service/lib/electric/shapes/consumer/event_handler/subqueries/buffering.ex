@@ -5,6 +5,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
 
   alias Electric.Postgres.Lsn
   alias Electric.Replication.Changes.Transaction
+  alias Electric.Shapes.Consumer.Effect
   alias Electric.Shapes.Consumer.EventHandler.Subqueries.Steady
   alias Electric.Shapes.Consumer.LogOp
   alias Electric.Shapes.Consumer.Plan
@@ -20,6 +21,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
     :shape_handle,
     :dnf_plan,
     :trigger_dep_index,
+    :trigger_subquery_ref,
     :move_in_values,
     :views_before_move,
     :views_after_move
@@ -30,6 +32,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
     :shape_handle,
     :dnf_plan,
     :trigger_dep_index,
+    :trigger_subquery_ref,
     :move_in_values,
     :views_before_move,
     :views_after_move,
@@ -50,6 +53,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
           shape_handle: String.t(),
           dnf_plan: DnfPlan.t(),
           trigger_dep_index: non_neg_integer(),
+          trigger_subquery_ref: [String.t()],
           move_in_values: [Subqueries.move_value()],
           views_before_move: %{[String.t()] => MapSet.t()},
           views_after_move: %{[String.t()] => MapSet.t()},
@@ -93,6 +97,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
       shape_handle: state.shape_handle,
       dnf_plan: state.dnf_plan,
       trigger_dep_index: dep_index,
+      trigger_subquery_ref: subquery_ref,
       move_in_values: move_in_values,
       views_before_move: state.views,
       views_after_move: views_after,
@@ -166,29 +171,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
     |> maybe_splice(nil)
   end
 
-  @impl true
-  def routing_views(%__MODULE__{
-        views_before_move: before,
-        views_after_move: after_move,
-        dnf_plan: plan,
-        trigger_dep_index: trigger_dep
-      }) do
-    polarity = Map.get(plan.dependency_polarities, trigger_dep, :positive)
-
-    Map.merge(before, after_move, fn ref, before_view, after_view ->
-      dep_index = ref |> List.last() |> String.to_integer()
-
-      if dep_index == trigger_dep do
-        case polarity do
-          :positive -> MapSet.union(before_view, after_view)
-          :negated -> MapSet.intersection(before_view, after_view)
-        end
-      else
-        after_view
-      end
-    end)
-  end
-
   # -- Splice logic --
 
   defp maybe_splice(state, last_txn_offset) do
@@ -237,9 +219,27 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
           txns -> txns |> List.last() |> Map.fetch!(:last_log_offset)
         end
 
+      polarity =
+        Map.get(state.dnf_plan.dependency_polarities, state.trigger_dep_index, :positive)
+
+      deferred_index_effects =
+        case polarity do
+          :positive ->
+            []
+
+          :negated ->
+            [
+              %Effect.RemoveFromSubqueryIndex{
+                dep_index: state.trigger_dep_index,
+                subquery_ref: state.trigger_subquery_ref,
+                values: state.move_in_values
+              }
+            ]
+        end
+
       plan = %Plan{
         log_ops: log_ops,
-        effects: [%Electric.Shapes.Consumer.Effect.UnsubscribeGlobalLsn{}],
+        effects: [%Effect.UnsubscribeGlobalLsn{}] ++ deferred_index_effects,
         ack_source_offset: ack_offset
       }
 

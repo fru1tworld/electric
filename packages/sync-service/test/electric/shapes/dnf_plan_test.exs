@@ -50,7 +50,7 @@ defmodule Electric.Shapes.DnfPlanTest do
 
       assert plan.dependency_positions == %{0 => [0]}
       assert plan.dependency_disjuncts == %{0 => [0]}
-      assert plan.has_negated_subquery == false
+      assert plan.dependency_polarities == %{0 => :positive}
     end
   end
 
@@ -83,7 +83,7 @@ defmodule Electric.Shapes.DnfPlanTest do
       # Each dependency maps to its own position and disjunct
       assert plan.dependency_positions == %{0 => [0], 1 => [1]}
       assert plan.dependency_disjuncts == %{0 => [0], 1 => [1]}
-      assert plan.has_negated_subquery == false
+      assert plan.dependency_polarities == %{0 => :positive, 1 => :positive}
     end
 
     test "(x IN sq1 AND status = 'open') OR y IN sq2" do
@@ -182,14 +182,12 @@ defmodule Electric.Shapes.DnfPlanTest do
   end
 
   describe "compile/1 - negated subqueries" do
-    test "NOT with subquery marks has_negated_subquery" do
+    test "NOT with subquery has negated polarity" do
       {where, deps} =
         parse_where_with_sublinks(~S"NOT x IN (SELECT id FROM dep1)", 1)
 
       shape = make_shape(where, deps)
       assert {:ok, plan} = DnfPlan.compile(shape)
-
-      assert plan.has_negated_subquery == true
 
       pos0 = plan.positions[0]
       assert pos0.is_subquery == true
@@ -197,14 +195,13 @@ defmodule Electric.Shapes.DnfPlanTest do
       assert plan.dependency_polarities == %{0 => :negated}
     end
 
-    test "positive subquery does not mark has_negated_subquery" do
+    test "positive subquery has positive polarity" do
       {where, deps} =
         parse_where_with_sublinks(~S"x IN (SELECT id FROM dep1)", 1)
 
       shape = make_shape(where, deps)
       assert {:ok, plan} = DnfPlan.compile(shape)
 
-      assert plan.has_negated_subquery == false
       assert plan.dependency_polarities == %{0 => :positive}
     end
   end

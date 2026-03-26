@@ -25,8 +25,7 @@ defmodule Electric.Shapes.DnfPlan do
     :positions,
     :dependency_positions,
     :dependency_disjuncts,
-    :dependency_polarities,
-    :has_negated_subquery
+    :dependency_polarities
   ]
 
   @type tag_columns :: [String.t()] | {:hash_together, [String.t()]}
@@ -48,8 +47,7 @@ defmodule Electric.Shapes.DnfPlan do
           positions: %{Decomposer.position() => position_info()},
           dependency_positions: %{non_neg_integer() => [Decomposer.position()]},
           dependency_disjuncts: %{non_neg_integer() => [non_neg_integer()]},
-          dependency_polarities: %{non_neg_integer() => :positive | :negated},
-          has_negated_subquery: boolean()
+          dependency_polarities: %{non_neg_integer() => :positive | :negated}
         }
 
   @doc """
@@ -547,8 +545,7 @@ defmodule Electric.Shapes.DnfPlan do
          positions: positions,
          dependency_positions: build_dependency_positions(positions),
          dependency_disjuncts: build_dependency_disjuncts(decomposition.disjuncts, positions),
-         dependency_polarities: build_dependency_polarities(positions),
-         has_negated_subquery: has_negated_subquery?(positions)
+         dependency_polarities: build_dependency_polarities(positions)
        }}
     end
   end
@@ -637,10 +634,6 @@ defmodule Electric.Shapes.DnfPlan do
                 "dependency #{dep_index} has inconsistent polarity across positions: #{inspect(mixed)}"
       end
     end)
-  end
-
-  defp has_negated_subquery?(positions) do
-    Enum.any?(positions, fn {_pos, info} -> info.is_subquery and info.negated end)
   end
 
   defp ignore_polarity_for_trigger?(info, trigger_dep, opts) do

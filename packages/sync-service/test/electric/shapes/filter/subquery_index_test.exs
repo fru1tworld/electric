@@ -45,8 +45,7 @@ defmodule Electric.Shapes.Filter.SubqueryIndexTest do
       },
       dependency_positions: %{dep_index => [0]},
       dependency_disjuncts: %{},
-      dependency_polarities: %{dep_index => polarity},
-      has_negated_subquery: polarity == :negated
+      dependency_polarities: %{dep_index => polarity}
     }
   end
 
@@ -93,8 +92,7 @@ defmodule Electric.Shapes.Filter.SubqueryIndexTest do
       },
       dependency_positions: %{0 => [0, 1]},
       dependency_disjuncts: %{},
-      dependency_polarities: %{0 => :positive},
-      has_negated_subquery: false
+      dependency_polarities: %{0 => :positive}
     }
   end
 

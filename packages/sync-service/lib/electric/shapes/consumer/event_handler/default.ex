@@ -57,9 +57,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Default do
     {:ok, state, %Plan{}}
   end
 
-  @impl true
-  def routing_views(_state), do: %{}
-
   defp mark_last_change([]), do: []
 
   defp mark_last_change(changes) do

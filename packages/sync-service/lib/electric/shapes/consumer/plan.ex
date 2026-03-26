@@ -18,4 +18,6 @@ defmodule Electric.Shapes.Consumer.Plan do
           %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
           | %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{}
           | %Electric.Shapes.Consumer.Effect.UnsubscribeGlobalLsn{}
+          | %Electric.Shapes.Consumer.Effect.AddToSubqueryIndex{}
+          | %Electric.Shapes.Consumer.Effect.RemoveFromSubqueryIndex{}
 end

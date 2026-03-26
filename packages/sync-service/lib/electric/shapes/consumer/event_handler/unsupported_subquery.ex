@@ -47,6 +47,4 @@ defmodule Electric.Shapes.Consumer.EventHandler.UnsupportedSubquery do
     {:ok, state, %Plan{}}
   end
 
-  @impl true
-  def routing_views(_state), do: %{}
 end

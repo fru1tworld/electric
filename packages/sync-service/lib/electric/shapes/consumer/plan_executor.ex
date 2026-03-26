@@ -6,6 +6,7 @@ defmodule Electric.Shapes.Consumer.PlanExecutor do
   alias Electric.Shapes.Consumer.Plan
   alias Electric.Shapes.Consumer.Subqueries
   alias Electric.Shapes.Consumer.Subqueries.QueryRow
+  alias Electric.Shapes.Filter.SubqueryIndex
   alias Electric.LogItems
   alias Electric.Replication.LogOffset
   alias Electric.ShapeCache
@@ -130,6 +131,26 @@ defmodule Electric.Shapes.Consumer.PlanExecutor do
 
   defp execute_effect(%Effect.UnsubscribeGlobalLsn{}, acc) do
     :ok = Electric.LsnTracker.unsubscribe_from_global_lsn_updates(acc.state.stack_id)
+    acc
+  end
+
+  defp execute_effect(%Effect.AddToSubqueryIndex{} = effect, acc) do
+    update_subquery_index(acc, effect.dep_index, effect.subquery_ref, effect.values, :add)
+  end
+
+  defp execute_effect(%Effect.RemoveFromSubqueryIndex{} = effect, acc) do
+    update_subquery_index(acc, effect.dep_index, effect.subquery_ref, effect.values, :remove)
+  end
+
+  defp update_subquery_index(acc, dep_index, subquery_ref, values, op) do
+    state = acc.state
+    index = SubqueryIndex.for_stack(state.stack_id)
+    fun = if op == :add, do: &SubqueryIndex.add_value/6, else: &SubqueryIndex.remove_value/6
+
+    for {value, _original} <- values do
+      fun.(index, state.shape_handle, state.shape.root_table, subquery_ref, dep_index, value)
+    end
+
     acc
   end
 

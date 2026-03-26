@@ -900,15 +900,12 @@ defmodule Electric.Shapes.Consumer do
   end
 
   defp apply_event(state, event) do
-    old_handler = state.event_handler
-
-    case EventHandler.handle_event(old_handler, event) do
+    case EventHandler.handle_event(state.event_handler, event) do
       {:stop, reason} ->
         {:stop, reason}
 
       {:ok, new_handler, plan} ->
         state = %{state | event_handler: new_handler}
-        sync_subquery_index(state, old_handler, new_handler)
         previous_offset = state.latest_offset
 
         result = PlanExecutor.execute(plan, state)
@@ -1193,41 +1190,6 @@ defmodule Electric.Shapes.Consumer do
 
         SubqueryIndex.mark_ready(index, state.shape_handle, root_table)
     end
-  end
-
-  defp sync_subquery_index(state, old_handler, new_handler) do
-    case SubqueryIndex.for_stack(state.stack_id) do
-      nil -> :ok
-      index -> do_sync_subquery_index(index, state, old_handler, new_handler)
-    end
-  end
-
-  defp do_sync_subquery_index(index, state, old_handler, new_handler) do
-    old_views = EventHandler.routing_views(old_handler)
-    new_views = EventHandler.routing_views(new_handler)
-
-    if old_views != new_views do
-      root_table = state.shape.root_table
-      shape_handle = state.shape_handle
-
-      for {ref, new_view} <- new_views do
-        old_view = Map.get(old_views, ref, MapSet.new())
-        dep_index = ref |> List.last() |> String.to_integer()
-
-        added = MapSet.difference(new_view, old_view)
-        removed = MapSet.difference(old_view, new_view)
-
-        for value <- added do
-          SubqueryIndex.add_value(index, shape_handle, root_table, ref, dep_index, value)
-        end
-
-        for value <- removed do
-          SubqueryIndex.remove_value(index, shape_handle, root_table, ref, dep_index, value)
-        end
-      end
-    end
-
-    :ok
   end
 
   defp all_materializers_alive?(state) do

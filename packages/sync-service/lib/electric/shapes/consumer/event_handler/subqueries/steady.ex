@@ -4,6 +4,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
   @behaviour Electric.Shapes.Consumer.EventHandler
 
   alias Electric.Replication.Changes.Transaction
+  alias Electric.Shapes.Consumer.Effect
   alias Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering
   alias Electric.Shapes.Consumer.LogOp
   alias Electric.Shapes.Consumer.Plan
@@ -77,9 +78,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
           "received {:query_move_in_complete, rows, move_in_lsn} while no move-in is buffering"
   end
 
-  @impl true
-  def routing_views(%__MODULE__{views: views}), do: views
-
   @spec drain_queue(t(), Plan.t()) ::
           {:ok, t() | Buffering.t(), Plan.t()} | {:stop, term()}
   def drain_queue(%__MODULE__{} = state, %Plan{} = plan) do
@@ -109,10 +107,25 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
                 state.shape_handle
               )
 
-            plan = %{plan | log_ops: plan.log_ops ++ [%LogOp.AppendControl{message: broadcast}]}
+            # Case A: positive dep move-out — remove from index after broadcast
+            plan = %{
+              plan
+              | log_ops: plan.log_ops ++ [%LogOp.AppendControl{message: broadcast}],
+                effects:
+                  plan.effects ++
+                    [
+                      %Effect.RemoveFromSubqueryIndex{
+                        dep_index: dep_index,
+                        subquery_ref: subquery_ref,
+                        values: move_out_values
+                      }
+                    ]
+            }
+
             drain_queue(next_state, plan)
 
           :move_in ->
+            # Case B: negated dep move-out → Buffering — index update deferred to splice
             buffering =
               Buffering.from_steady(
                 state,
@@ -128,8 +141,8 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
               | effects:
                   plan.effects ++
                     [
-                      %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{},
-                      %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
+                      %Effect.SubscribeGlobalLsn{},
+                      %Effect.StartMoveInQuery{}
                     ]
             }
 
@@ -142,6 +155,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
 
         case effect do
           :move_in ->
+            # Case C: positive dep move-in → Buffering — add to index immediately
             buffering =
               Buffering.from_steady(
                 state,
@@ -157,14 +171,20 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
               | effects:
                   plan.effects ++
                     [
-                      %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{},
-                      %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
+                      %Effect.AddToSubqueryIndex{
+                        dep_index: dep_index,
+                        subquery_ref: subquery_ref,
+                        values: move_in_values
+                      },
+                      %Effect.SubscribeGlobalLsn{},
+                      %Effect.StartMoveInQuery{}
                     ]
             }
 
             {:ok, buffering, plan}
 
           :move_out ->
+            # Case D: negated dep move-in → broadcast — add to index after broadcast
             next_state = %{
               state
               | queue: queue,
@@ -181,7 +201,20 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
                 state.shape_handle
               )
 
-            plan = %{plan | log_ops: plan.log_ops ++ [%LogOp.AppendControl{message: broadcast}]}
+            plan = %{
+              plan
+              | log_ops: plan.log_ops ++ [%LogOp.AppendControl{message: broadcast}],
+                effects:
+                  plan.effects ++
+                    [
+                      %Effect.AddToSubqueryIndex{
+                        dep_index: dep_index,
+                        subquery_ref: subquery_ref,
+                        values: move_in_values
+                      }
+                    ]
+            }
+
             drain_queue(next_state, plan)
         end
     end
