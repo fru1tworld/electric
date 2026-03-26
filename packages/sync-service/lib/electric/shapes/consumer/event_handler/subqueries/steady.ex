@@ -39,10 +39,13 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
   @impl true
   def handle_event(state, %Transaction{} = txn) do
     case Subqueries.convert_transaction(txn, state, state.views) do
-      [] ->
+      {:error, :truncate} ->
+        {:stop, {:truncate, txn.xid}}
+
+      {:ok, []} ->
         {:ok, state, %Plan{ack_source_offset: txn.last_log_offset}}
 
-      changes ->
+      {:ok, changes} ->
         plan = %Plan{
           log_ops: [%LogOp.AppendChanges{changes: changes, default_xid: txn.xid}],
           ack_source_offset: txn.last_log_offset

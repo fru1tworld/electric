@@ -585,6 +585,39 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                EventHandler.handle_event(handler, txn(53, [child_insert("4", "1")]))
     end
 
+    test "stops on TruncatedRelation while steady" do
+      handler = new_handler(subquery_view: MapSet.new([1]))
+
+      assert {:stop, {:truncate, 1}} =
+               EventHandler.handle_event(handler, txn(1, [child_truncate()]))
+    end
+
+    test "stops on TruncatedRelation while buffering once splice completes" do
+      handler = new_handler()
+      dep_handle = dep_handle(handler)
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
+               )
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, txn(50, [child_truncate()]))
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, {:pg_snapshot_known, {100, 150, []}})
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
+               )
+
+      assert {:stop, {:truncate, 50}} =
+               EventHandler.handle_event(handler, global_last_seen_lsn(10))
+    end
+
     test "raises on dependency handle mismatch" do
       assert_raise ArgumentError, ~r/unexpected dependency handle/, fn ->
         new_handler()
@@ -639,6 +672,17 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
       assert {:ok, %EventHandler.Default{}, %Plan{log_ops: [], effects: []}} =
                EventHandler.handle_event(handler, {:global_last_seen_lsn, 42})
     end
+
+    test "stops on TruncatedRelation" do
+      handler = %EventHandler.Default{
+        shape: simple_shape(),
+        stack_id: "stack-id",
+        shape_handle: "shape-handle"
+      }
+
+      assert {:stop, {:truncate, 1}} =
+               EventHandler.handle_event(handler, txn(1, [child_truncate()]))
+    end
   end
 
   describe "UnsupportedSubquery handler" do
@@ -654,6 +698,17 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                  handler,
                  {:materializer_changes, "dep", %{move_in: [{1, "1"}], move_out: []}}
                )
+    end
+
+    test "stops on TruncatedRelation" do
+      handler = %EventHandler.UnsupportedSubquery{
+        shape: simple_shape(),
+        stack_id: "stack-id",
+        shape_handle: "shape-handle"
+      }
+
+      assert {:stop, {:truncate, 1}} =
+               EventHandler.handle_event(handler, txn(1, [child_truncate()]))
     end
   end
 
@@ -753,6 +808,10 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
       record: %{"id" => id, "parent_id" => parent_id, "name" => "child-#{id}"}
     }
     |> Changes.fill_key(["id"])
+  end
+
+  defp child_truncate do
+    %Changes.TruncatedRelation{relation: {"public", "child"}}
   end
 
   defp child_update(id, old_parent_id, new_parent_id) do

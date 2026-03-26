@@ -221,34 +221,46 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
         state.shape_handle
       )
 
-    log_ops =
-      store_op(pre_txns, state, state.views_before_move) ++
-        [%LogOp.AppendControl{message: move_in_broadcast}] ++
-        move_in_snapshot_op(state.move_in_rows) ++
-        store_op(post_txns, state, state.views_after_move)
+    with {:ok, pre_ops} <- store_op(pre_txns, state, state.views_before_move),
+         {:ok, post_ops} <- store_op(post_txns, state, state.views_after_move) do
+      log_ops =
+        pre_ops ++
+          [%LogOp.AppendControl{message: move_in_broadcast}] ++
+          move_in_snapshot_op(state.move_in_rows) ++
+          post_ops
 
-    # The ack_source_offset should be the last buffered transaction's offset
-    # (or the last_txn_offset if there were txns)
-    all_txns = pre_txns ++ post_txns
+      # The ack_source_offset should be the last buffered transaction's offset
+      # (or the last_txn_offset if there were txns)
+      all_txns = pre_txns ++ post_txns
 
-    ack_offset =
-      case all_txns do
-        [] -> nil
-        txns -> txns |> List.last() |> Map.fetch!(:last_log_offset)
-      end
+      ack_offset =
+        case all_txns do
+          [] -> nil
+          txns -> txns |> List.last() |> Map.fetch!(:last_log_offset)
+        end
 
-    plan = %Plan{log_ops: log_ops, ack_source_offset: ack_offset}
+      plan = %Plan{log_ops: log_ops, ack_source_offset: ack_offset}
 
-    # Transition back to steady state, then drain any queued moves
-    state
-    |> to_steady_state()
-    |> Steady.drain_queue(plan)
+      # Transition back to steady state, then drain any queued moves
+      state
+      |> to_steady_state()
+      |> Steady.drain_queue(plan)
+    else
+      {:error, {:truncate, xid}} -> {:stop, {:truncate, xid}}
+    end
   end
 
   defp store_op(txns, state, views) do
-    case Enum.flat_map(txns, &Subqueries.convert_transaction(&1, state, views)) do
-      [] -> []
-      changes -> [%LogOp.AppendChanges{changes: changes}]
+    Enum.reduce_while(txns, {:ok, []}, fn txn, {:ok, acc} ->
+      case Subqueries.convert_transaction(txn, state, views) do
+        {:error, :truncate} -> {:halt, {:error, {:truncate, txn.xid}}}
+        {:ok, changes} -> {:cont, {:ok, acc ++ changes}}
+      end
+    end)
+    |> case do
+      {:error, _} = error -> error
+      {:ok, []} -> {:ok, []}
+      {:ok, changes} -> {:ok, [%LogOp.AppendChanges{changes: changes}]}
     end
   end
 

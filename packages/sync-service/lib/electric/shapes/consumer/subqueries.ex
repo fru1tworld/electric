@@ -122,18 +122,29 @@ defmodule Electric.Shapes.Consumer.Subqueries do
     |> then(&{tag_structure, &1})
   end
 
-  @spec convert_transaction(Transaction.t(), term(), map()) :: [Changes.change()]
+  @spec convert_transaction(Transaction.t(), term(), map()) ::
+          {:ok, [Changes.change()]} | {:error, :truncate}
   def convert_transaction(%Transaction{changes: changes}, %{shape: shape} = state, views) do
     changes
-    |> Enum.flat_map(fn change ->
-      Shape.convert_change(shape, change,
-        stack_id: state.stack_id,
-        shape_handle: state.shape_handle,
-        extra_refs: {views, views},
-        dnf_plan: state.dnf_plan
-      )
+    |> Enum.reduce_while([], fn
+      %Changes.TruncatedRelation{}, _acc ->
+        {:halt, {:error, :truncate}}
+
+      change, acc ->
+        converted =
+          Shape.convert_change(shape, change,
+            stack_id: state.stack_id,
+            shape_handle: state.shape_handle,
+            extra_refs: {views, views},
+            dnf_plan: state.dnf_plan
+          )
+
+        {:cont, [converted | acc]}
     end)
-    |> mark_last_change()
+    |> case do
+      {:error, :truncate} -> {:error, :truncate}
+      acc -> {:ok, acc |> Enum.reverse() |> List.flatten() |> mark_last_change()}
+    end
   end
 
   @spec validate_dependency_handle!(term(), term()) :: :ok
