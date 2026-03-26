@@ -123,6 +123,16 @@ defmodule Electric.Shapes.Consumer.PlanExecutor do
     acc
   end
 
+  defp execute_effect(%Effect.SubscribeGlobalLsn{}, acc) do
+    {:ok, _} = Electric.LsnTracker.subscribe_to_global_lsn_updates(acc.state.stack_id)
+    acc
+  end
+
+  defp execute_effect(%Effect.UnsubscribeGlobalLsn{}, acc) do
+    :ok = Electric.LsnTracker.unsubscribe_from_global_lsn_updates(acc.state.stack_id)
+    acc
+  end
+
   # -- Ack --
 
   defp apply_ack(acc, nil), do: acc

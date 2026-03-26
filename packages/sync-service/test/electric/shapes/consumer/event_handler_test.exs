@@ -73,7 +73,7 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                  {:materializer_changes, dep_handle, %{move_in: [], move_out: [{1, "1"}]}}
                )
 
-      assert %Plan{effects: [%Effect.StartMoveInQuery{}]} = plan
+      assert %Plan{effects: [%Effect.SubscribeGlobalLsn{}, %Effect.StartMoveInQuery{}]} = plan
 
       assert %Buffering{
                views_before_move: %{["$sublink", "0"] => before_view},
@@ -109,7 +109,8 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
       handler = new_handler()
       dep_handle = dep_handle(handler)
 
-      assert {:ok, %Buffering{} = handler, %Plan{effects: [%Effect.StartMoveInQuery{}]}} =
+      assert {:ok, %Buffering{} = handler,
+              %Plan{effects: [%Effect.SubscribeGlobalLsn{}, %Effect.StartMoveInQuery{}]}} =
                EventHandler.handle_event(
                  handler,
                  {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
@@ -326,38 +327,6 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
              } = plan
     end
 
-    test "uses an lsn update that was already seen before the move-in started" do
-      handler = new_handler()
-      dep_handle = dep_handle(handler)
-
-      assert {:ok, handler, %Plan{}} =
-               EventHandler.handle_event(handler, global_last_seen_lsn(20))
-
-      assert {:ok, %Buffering{} = handler, _plan} =
-               EventHandler.handle_event(
-                 handler,
-                 {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
-               )
-
-      assert {:ok, %Buffering{} = handler, _plan} =
-               EventHandler.handle_event(handler, {:pg_snapshot_known, {100, 300, []}})
-
-      assert {:ok, %Steady{views: views}, plan} =
-               EventHandler.handle_event(
-                 handler,
-                 {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
-               )
-
-      assert views[["$sublink", "0"]] == MapSet.new([1])
-
-      assert %Plan{
-               log_ops: [
-                 %LogOp.AppendControl{message: %{headers: %{event: "move-in"}}},
-                 %LogOp.AppendMoveInSnapshot{rows: [%Changes.NewRecord{record: %{"id" => "99"}}]}
-               ]
-             } = plan
-    end
-
     test "defers queued move outs until after splice and starts the next move in" do
       handler = new_handler()
       dep_handle = dep_handle(handler)
@@ -403,7 +372,11 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                    message: %{headers: %{event: "move-out", patterns: [%{pos: 0}]}}
                  }
                ],
-               effects: [%Effect.StartMoveInQuery{}]
+               effects: [
+                 %Effect.UnsubscribeGlobalLsn{},
+                 %Effect.SubscribeGlobalLsn{},
+                 %Effect.StartMoveInQuery{}
+               ]
              } = plan
     end
 

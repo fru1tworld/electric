@@ -17,7 +17,7 @@ defmodule Electric.Shapes.Consumer do
   alias Electric.Shapes.Consumer.Materializer
   alias Electric.Shapes.ConsumerRegistry
   alias Electric.LogItems
-  alias Electric.LsnTracker
+
   alias Electric.Postgres.Inspector
   alias Electric.Replication.Changes
   alias Electric.Replication.Changes.Transaction
@@ -126,7 +126,6 @@ defmodule Electric.Shapes.Consumer do
     metadata = [shape_handle: shape_handle, stack_id: stack_id]
     Logger.metadata(metadata)
     Electric.Telemetry.Sentry.set_tags_context(metadata)
-    {:ok, _} = LsnTracker.subscribe_to_global_lsn_updates(stack_id)
 
     # Shape initialization will be complete when we receive a message {:initialize_shape,
     # <shape>, <shape_opts>} which the ShapeCache is expected to send as soon as this process

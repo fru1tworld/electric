@@ -22,8 +22,7 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
     :trigger_dep_index,
     :move_in_values,
     :views_before_move,
-    :views_after_move,
-    :latest_seen_lsn
+    :views_after_move
   ]
   defstruct [
     :shape,
@@ -98,7 +97,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
       views_before_move: state.views,
       views_after_move: views_after,
       dependency_handle_to_ref: state.dependency_handle_to_ref,
-      latest_seen_lsn: state.latest_seen_lsn,
       queue: queue,
       buffer_max_transactions: state.buffer_max_transactions
     }
@@ -239,7 +237,11 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
           txns -> txns |> List.last() |> Map.fetch!(:last_log_offset)
         end
 
-      plan = %Plan{log_ops: log_ops, ack_source_offset: ack_offset}
+      plan = %Plan{
+        log_ops: log_ops,
+        effects: [%Electric.Shapes.Consumer.Effect.UnsubscribeGlobalLsn{}],
+        ack_source_offset: ack_offset
+      }
 
       # Transition back to steady state, then drain any queued moves
       state
@@ -280,7 +282,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
       dnf_plan: state.dnf_plan,
       views: state.views_after_move,
       dependency_handle_to_ref: state.dependency_handle_to_ref,
-      latest_seen_lsn: state.latest_seen_lsn,
       queue: state.queue,
       buffer_max_transactions: state.buffer_max_transactions
     }

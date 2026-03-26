@@ -19,7 +19,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
     :dnf_plan,
     views: %{},
     dependency_handle_to_ref: %{},
-    latest_seen_lsn: nil,
     queue: MoveQueue.new(),
     buffer_max_transactions: 1000
   ]
@@ -31,7 +30,6 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
           dnf_plan: DnfPlan.t(),
           views: %{[String.t()] => MapSet.t()},
           dependency_handle_to_ref: %{String.t() => {non_neg_integer(), [String.t()]}},
-          latest_seen_lsn: Electric.Postgres.Lsn.t() | nil,
           queue: MoveQueue.t(),
           buffer_max_transactions: pos_integer()
         }
@@ -55,8 +53,9 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
     end
   end
 
-  def handle_event(state, {:global_last_seen_lsn, lsn}) do
-    {:ok, %{state | latest_seen_lsn: Subqueries.normalize_global_lsn(lsn)}, %Plan{}}
+  def handle_event(state, {:global_last_seen_lsn, _lsn}) do
+    # Straggler message after unsubscribe; ignore.
+    {:ok, state, %Plan{}}
   end
 
   def handle_event(state, {:materializer_changes, dep_handle, payload}) do
@@ -126,7 +125,12 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
 
             plan = %{
               plan
-              | effects: plan.effects ++ [%Electric.Shapes.Consumer.Effect.StartMoveInQuery{}]
+              | effects:
+                  plan.effects ++
+                    [
+                      %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{},
+                      %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
+                    ]
             }
 
             {:ok, buffering, plan}
@@ -150,7 +154,12 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Steady do
 
             plan = %{
               plan
-              | effects: plan.effects ++ [%Electric.Shapes.Consumer.Effect.StartMoveInQuery{}]
+              | effects:
+                  plan.effects ++
+                    [
+                      %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{},
+                      %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
+                    ]
             }
 
             {:ok, buffering, plan}

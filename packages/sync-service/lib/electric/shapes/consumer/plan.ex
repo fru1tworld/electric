@@ -16,4 +16,6 @@ defmodule Electric.Shapes.Consumer.Plan do
 
   @type effect() ::
           %Electric.Shapes.Consumer.Effect.StartMoveInQuery{}
+          | %Electric.Shapes.Consumer.Effect.SubscribeGlobalLsn{}
+          | %Electric.Shapes.Consumer.Effect.UnsubscribeGlobalLsn{}
 end
