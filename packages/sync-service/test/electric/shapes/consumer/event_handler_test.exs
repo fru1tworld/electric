@@ -297,7 +297,8 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                log_ops: [
                  %LogOp.AppendControl{message: %{headers: %{event: "move-in"}}},
                  %LogOp.AppendMoveInSnapshot{rows: [%Changes.NewRecord{record: %{"id" => "99"}}]}
-               ]
+               ],
+               effects: [%Effect.UnsubscribeGlobalLsn{}]
              } = plan
     end
 
@@ -379,13 +380,53 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
                  }
                ],
                effects: [
-                 %Effect.UnsubscribeGlobalLsn{},
                  %Effect.RemoveFromSubqueryIndex{dep_index: 0, values: [{1, "1"}]},
                  %Effect.AddToSubqueryIndex{dep_index: 0, values: [{2, "2"}]},
-                 %Effect.SubscribeGlobalLsn{},
                  %Effect.StartMoveInQuery{}
                ]
              } = plan
+    end
+
+    test "chained move-in resolves without needing a new lsn broadcast" do
+      handler = new_handler()
+      dep_handle = dep_handle(handler)
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
+               )
+
+      assert {:ok, %Buffering{} = handler, %Plan{}} =
+               EventHandler.handle_event(
+                 handler,
+                 {:materializer_changes, dep_handle, %{move_in: [{2, "2"}], move_out: [{1, "1"}]}}
+               )
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, {:pg_snapshot_known, {100, 200, []}})
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:query_move_in_complete, [child_insert("99", "1")], lsn(10)}
+               )
+
+      # First splice completes, second move-in starts
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, global_last_seen_lsn(10))
+
+      # Second move-in resolves with no further lsn broadcasts
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, {:pg_snapshot_known, {200, 300, []}})
+
+      assert {:ok, %Steady{views: views}, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:query_move_in_complete, [child_insert("98", "2")], lsn(10)}
+               )
+
+      assert views[["$sublink", "0"]] == MapSet.new([2])
     end
 
     test "applies a queued move out for the active move-in value after splice" do

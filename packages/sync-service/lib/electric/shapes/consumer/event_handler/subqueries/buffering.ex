@@ -239,14 +239,28 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
 
       plan = %Plan{
         log_ops: log_ops,
-        effects: [%Effect.UnsubscribeGlobalLsn{}] ++ deferred_index_effects,
+        effects: deferred_index_effects,
         ack_source_offset: ack_offset
       }
 
-      # Transition back to steady state, then drain any queued moves
-      state
-      |> to_steady_state()
-      |> Steady.drain_queue(plan)
+      # Transition back to steady state, then drain any queued moves.
+      # If drain_queue starts a new move-in, it will add SubscribeGlobalLsn
+      # (and we skip the unsubscribe so we stay subscribed continuously).
+      # If it doesn't, we need to unsubscribe.
+      case state |> to_steady_state() |> Steady.drain_queue(plan) do
+        {:ok, %Steady{} = steady, plan} ->
+          # No new move-in started — unsubscribe now
+          {:ok, steady, %{plan | effects: [%Effect.UnsubscribeGlobalLsn{} | plan.effects]}}
+
+        other ->
+          # New move-in started — stay subscribed, drop the redundant SubscribeGlobalLsn,
+          # and carry latest_seen_lsn so the new Buffering can resolve the boundary
+          # immediately if the move-in query's LSN matches.
+          {:ok, %__MODULE__{} = handler, plan} = other
+
+          {:ok, %{handler | latest_seen_lsn: state.latest_seen_lsn},
+           %{plan | effects: Enum.reject(plan.effects, &match?(%Effect.SubscribeGlobalLsn{}, &1))}}
+      end
     else
       {:error, {:truncate, xid}} -> {:stop, {:truncate, xid}}
     end
