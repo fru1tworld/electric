@@ -72,6 +72,11 @@ defmodule Electric.Shapes.Consumer do
     |> GenServer.call(:await_snapshot_start, timeout)
   end
 
+  @spec materializer_changes(pid(), Electric.shape_handle(), map()) :: :ok
+  def materializer_changes(consumer_pid, dep_handle, events) do
+    GenServer.call(consumer_pid, {:materializer_changes, dep_handle, events})
+  end
+
   @spec subscribe_materializer(Electric.stack_id(), Electric.shape_handle(), pid()) ::
           {:ok, LogOffset.t()}
   def subscribe_materializer(stack_id, shape_handle, pid) do
@@ -240,6 +245,19 @@ defmodule Electric.Shapes.Consumer do
      state.hibernate_after}
   end
 
+  def handle_call(
+        {:materializer_changes, dep_handle, %{move_in: move_in, move_out: move_out} = events},
+        _from,
+        state
+      ) do
+    Logger.debug(fn ->
+      "Consumer reacting to #{length(move_in)} move ins and #{length(move_out)} move outs from its #{dep_handle} dependency"
+    end)
+
+    result = apply_event(state, {:materializer_changes, dep_handle, events})
+    handle_apply_call_result(state, result)
+  end
+
   def handle_call({:stop, reason}, _from, state) do
     {reason, state} = stop_with_reason(reason, state)
     {:stop, reason, :ok, state}
@@ -360,23 +378,6 @@ defmodule Electric.Shapes.Consumer do
   def handle_info({ShapeCache.Storage, message}, state) do
     writer = ShapeCache.Storage.apply_message(state.writer, message)
     {:noreply, %{state | writer: writer}, state.hibernate_after}
-  end
-
-  def handle_info(
-        {:materializer_changes, dep_handle, %{move_in: move_in, move_out: move_out}},
-        state
-      ) do
-    Logger.debug(fn ->
-      "Consumer reacting to #{length(move_in)} move ins and #{length(move_out)} move outs from its #{dep_handle} dependency"
-    end)
-
-    handle_apply_event_result(
-      state,
-      apply_event(
-        state,
-        {:materializer_changes, dep_handle, %{move_in: move_in, move_out: move_out}}
-      )
-    )
   end
 
   def handle_info({:pg_snapshot_known, snapshot}, state) do
@@ -879,6 +880,24 @@ defmodule Electric.Shapes.Consumer do
           state
         end
     end
+  end
+
+  defp handle_apply_call_result(state, {:stop, reason}) do
+    state = handle_event_stop(state, reason)
+
+    if state.terminating? do
+      {:reply, :ok, state, {:continue, :stop_and_clean}}
+    else
+      {:stop, @stop_and_clean_reason, :ok, mark_for_removal(state)}
+    end
+  end
+
+  defp handle_apply_call_result(_old_state, {state, notification, _num_changes, _total_size}) do
+    if notification do
+      :ok = notify_new_changes(state, notification)
+    end
+
+    {:reply, :ok, state, state.hibernate_after}
   end
 
   defp handle_apply_event_result(state, {:stop, reason}) do

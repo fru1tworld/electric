@@ -10,6 +10,7 @@ defmodule Electric.Shapes.Consumer.MaterializerTest do
   alias Electric.ShapeCache.Storage
   alias Electric.Shapes.ConsumerRegistry
   alias Electric.Replication.LogOffset
+  alias Electric.Shapes.Consumer
   alias Electric.Shapes.Consumer.Materializer
 
   @moduletag :tmp_dir
@@ -1244,7 +1245,7 @@ defmodule Electric.Shapes.Consumer.MaterializerTest do
   end
 
   defp with_materializer(ctx, opts \\ []) do
-    {:ok, _pid} =
+    {:ok, pid} =
       Materializer.start_link(%{
         stack_id: ctx.stack_id,
         shape_handle: ctx.shape_handle,
@@ -1252,6 +1253,13 @@ defmodule Electric.Shapes.Consumer.MaterializerTest do
         columns: Keyword.get(opts, :columns, ["value"]),
         materialized_type: Keyword.get(opts, :materialized_type, {:array, :int8})
       })
+
+    Repatch.patch(Consumer, :materializer_changes, [mode: :shared], fn pid, handle, events ->
+      send(pid, {:materializer_changes, handle, events})
+      :ok
+    end)
+
+    Repatch.allow(self(), pid)
 
     respond_to_call(:await_snapshot_start, :started)
 

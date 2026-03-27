@@ -401,7 +401,7 @@ defmodule Electric.Shapes.Consumer.Materializer do
 
     if events != %{} do
       for pid <- state.subscribers do
-        send(pid, {:materializer_changes, state.shape_handle, events})
+        Consumer.materializer_changes(pid, state.shape_handle, events)
       end
     end
 
