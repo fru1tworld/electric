@@ -91,11 +91,11 @@ The Yjs Durable Streams protocol is [fully documented](https://github.com/durabl
 
 Electric Cloud implements the documented protocol strictly — no proprietary extensions, no vendor-specific APIs. It's just a faster way to get&nbsp;started.
 
-## Territory Wars demo
+## Demo
 
-To show what Yjs on Durable Streams can do beyond text editing, we built a multiplayer territory game. Players claim cells by moving over them — each cell is a Yjs CRDT entry, with last-writer-wins resolving contention when two players claim the same cell. Encircle an area to fill&nbsp;it.
+Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
 
-<iframe src="/demos/territory-wars/index.html" style="width:100%;height:90vh;border:1px solid #2e2e32;border-radius:4px" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
+<iframe src="/demos/territory-wars/index.html" style="width:100%;height:600px;border:1px solid #2e2e32;border-radius:4px" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Next steps
 
