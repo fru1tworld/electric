@@ -98,7 +98,7 @@ Electric Cloud runs the same open protocol as a managed service. No proprietary 
 
 To show what Yjs on Durable Streams can do beyond text editing, we built a multiplayer territory game. Players claim cells by moving over them — each cell is a Yjs CRDT entry, with last-writer-wins resolving contention when two players claim the same cell. Encircle an area to fill&nbsp;it.
 
-<iframe src="/demos/territory-wars/" style="width:100%;height:90vh;border:1px solid #2e2e32;border-radius:4px" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
+<iframe src="/demos/territory-wars/index.html" style="width:100%;height:90vh;border:1px solid #2e2e32;border-radius:4px" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Next steps
 
