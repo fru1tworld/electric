@@ -26,7 +26,7 @@ infrastructure to manage. Create a service, point your Yjs app at it.
      Expand each line slightly into prose but keep it tight. -->
 
 :::info
-- [Create a Yjs service on Electric Cloud](...)
+- [Create a Yjs service on Electric Cloud](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo)
 - [`y-durable-streams` on GitHub](https://github.com/durable-streams/durable-streams/tree/main/packages/y-durable-streams)
 - [Demo app](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo)
 :::
