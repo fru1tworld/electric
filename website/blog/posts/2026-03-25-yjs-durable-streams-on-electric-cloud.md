@@ -48,7 +48,7 @@ Snapshot URLs are immutable, so CDNs can cache and fan them out without hitting 
 
 Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
 
-<iframe src="/demos/territory-wars/index.html" style="width:100%;height:450px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
+<iframe src="/demos/territory-wars/index.html" style="width:100%;height:500px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Get started
 
