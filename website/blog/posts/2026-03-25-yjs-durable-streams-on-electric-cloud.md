@@ -100,5 +100,5 @@ Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud
 ## Next steps
 
 - sign up to [Electric Cloud](https://dashboard.electric-sql.com)
-- try the [demo app](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo)
+- check the [example app](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo)
 - any questions, let us know in [Discord](https://discord.electric-sql.com)
