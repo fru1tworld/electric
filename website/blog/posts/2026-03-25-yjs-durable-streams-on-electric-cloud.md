@@ -95,7 +95,7 @@ Electric Cloud implements the documented protocol strictly — no proprietary ex
 
 Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
 
-<iframe src="/demos/territory-wars/index.html" style="width:100%;height:600px;border:1px solid #2e2e32;border-radius:4px" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
+<iframe src="/demos/territory-wars/index.html" style="width:100%;height:600px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Next steps
 
