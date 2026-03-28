@@ -1,26 +1,22 @@
 ---
 title: 'Yjs CRDTs over HTTP on Durable Streams'
 description: >-
-  A new Yjs provider built on Durable Streams. Sync collaborative documents over plain HTTP with built-in compaction, presence, and CDN caching. Open protocol, now live on Electric Cloud.
+  Yjs sync over HTTP instead of WebSockets. y-durable-streams is a new open-protocol Yjs provider with built-in compaction, presence, and CDN caching. Now live on Electric Cloud.
 excerpt: >-
-  We've built a new Yjs provider on Durable Streams — sync documents over plain HTTP instead of WebSockets. Open protocol with built-in compaction, now live on Electric Cloud.
+  We've released y-durable-streams — a new Yjs provider that syncs collaborative documents over plain HTTP instead of WebSockets. Open protocol with built-in compaction, now live on Electric Cloud.
 authors: [balegas]
-image: /img/blog/yjs-durable-streams-on-electric-cloud/header.jpg
+image: /img/blog/yjs-durable-streams-on-electric-cloud/header.png
 tags: [durable-streams, cloud, release, sync, collaboration]
 outline: [2, 3]
 post: true
 published: true
 ---
 
-Yjs durable streams are now available on [Electric&nbsp;Cloud](/cloud). Real-time collaborative editing, as a managed service.
-
-We've built a new Yjs provider on [Durable&nbsp;Streams](/primitives/durable-streams) — sync Yjs documents over plain HTTP instead of WebSockets. Open protocol with built&#8209;in compaction, now live on [Electric&nbsp;Cloud](/cloud).
-
-> [!info] 🚀&nbsp; Try it now
-> Sign up to [Electric&nbsp;Cloud](https://dashboard.electric-sql.com), create a&nbsp;Yjs service, and connect your app.
-> See the [`y-durable-streams` source](https://github.com/durable-streams/durable-streams/tree/main/packages/y-durable-streams) and [demo&nbsp;app](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo) on&nbsp;GitHub.
-
 [Yjs](https://yjs.dev) is the de facto library for collaborative editing on the web. It's battle-proven, CRDT-based, and powers tools like [TipTap](https://tiptap.dev), [CodeMirror](https://codemirror.net), [BlockNote](https://www.blocknotejs.org/) and more. And it's not just collaboration between humans anymore — agents are increasingly editing documents, generating code, and filling in forms alongside users. Whether it's humans or agents collaborating, they need reliable, conflict-free&nbsp;sync.
+
+>[!info] 🚀&nbsp; Try it now
+>Sign up to [Electric&nbsp;Cloud](https://dashboard.electric-sql.com), create a&nbsp;Yjs service, and connect your app.
+>See the [`y-durable-streams` source](https://github.com/durable-streams/durable-streams/tree/main/packages/y-durable-streams) and [demo&nbsp;app](https://github.com/durable-streams/durable-streams/tree/main/examples/yjs-demo) on&nbsp;GitHub.
 
 ## The problem with WebSockets
 
@@ -38,12 +34,13 @@ The provider handles document sync, server-side compaction, and awareness out of
 
 ## How it works
 
-`y-durable-streams` uses a four-step sync protocol over HTTP. For the full wire format and details, see the [Yjs Durable Streams Protocol](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md)&nbsp;specification.
+`y-durable-streams` syncs documents over HTTP using the [Yjs Durable Streams Protocol](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md).
 
-1. **Snapshot discovery** — requests `?offset=snapshot`. The server responds with a `307` redirect to the latest snapshot offset, or to `-1` if no snapshot&nbsp;exists.
-2. **Snapshot loading** — fetches the binary Yjs snapshot and applies it to the local document. The response includes a `Stream-Next-Offset` header indicating where to&nbsp;continue.
-3. **Live updates** — streams incremental updates from the offset via long-polling or SSE. Local edits are sent through an idempotent producer for exactly-once&nbsp;delivery.
-4. **Awareness** — presence data (cursors, selections, user info) is delivered over the same document URL with parameter `?awareness=...` , it's just a durable stream and clients always subscribe at the tip of the stream. Awareness streams have a built-in TTL, so stale state from disconnected clients is pruned&nbsp;automatically.
+**Initial sync** — the client requests `?offset=snapshot`. The server responds with a `307` redirect to the latest compacted snapshot — a stable, offset-addressed URL. The client loads the snapshot and reads the `Stream-Next-Offset` header to know where to resume. If no snapshot exists yet, the redirect points to `offset=-1` and the client reads all updates from the&nbsp;beginning.
+
+**Live updates** — from the snapshot's offset, the client subscribes via long-polling or SSE. Local edits are POSTed to the same URL. All reads and writes use a binary&nbsp;protocol.
+
+**Awareness** — presence data (cursors, selections, user info) is delivered over the same document URL with `?awareness=...`. It's just a durable stream — clients subscribe at the tip with `offset=now`, so there's no history to replay. Awareness streams have a built-in TTL, so stale state from disconnected clients is pruned&nbsp;automatically.
 
 Snapshot URLs are immutable, so CDNs can cache and fan them out without hitting the durable streams server. As documents grow, the server automatically [compacts](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md#8-compaction) updates into a new snapshot — transparent to connected clients, fast for new&nbsp;ones.
 
@@ -90,9 +87,9 @@ Clone the [demo&nbsp;app](https://github.com/durable-streams/durable-streams/tre
 
 ## No lock-in
 
-Durable Streams is [open source](https://github.com/durable-streams/durable-streams) under the MIT license. The Yjs protocol is [fully documented](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md) with a conformance test suite — you can self-host, switch providers, or build your own compatible server at any&nbsp;time.
+The Yjs Durable Streams protocol is [fully documented](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md) with a conformance test suite — you can self-host, switch providers, or build your own compatible server at any&nbsp;time.
 
-Electric Cloud runs the same open protocol as a managed service. No proprietary APIs, no migration&nbsp;path to worry about — just a faster way to get&nbsp;started.
+Electric Cloud implements the documented protocol strictly — no proprietary extensions, no vendor-specific APIs. It's just a faster way to get&nbsp;started.
 
 ## Territory Wars demo
 
