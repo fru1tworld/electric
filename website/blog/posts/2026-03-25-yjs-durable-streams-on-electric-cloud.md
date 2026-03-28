@@ -44,6 +44,12 @@ The provider handles document sync, server-side compaction, and awareness out of
 
 Snapshot URLs are immutable, so CDNs can cache and fan them out without hitting the durable streams server. As documents grow, the server automatically [compacts](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md#8-compaction) updates into a new snapshot — transparent to connected clients, fast for new&nbsp;ones.
 
+## Demo
+
+Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
+
+<iframe src="/demos/territory-wars/index.html" style="width:100%;height:600px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
+
 ## Get started
 
 Create a Yjs document with awareness and point it at your&nbsp;endpoint:
@@ -90,12 +96,6 @@ Clone the [demo&nbsp;app](https://github.com/durable-streams/durable-streams/tre
 The Yjs Durable Streams protocol is [fully documented](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md) with a conformance test suite — you can self-host, switch providers, or build your own compatible server at any&nbsp;time.
 
 Electric Cloud implements the documented protocol strictly — no proprietary extensions, no vendor-specific APIs. It's just a faster way to get&nbsp;started.
-
-## Demo
-
-Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
-
-<iframe src="/demos/territory-wars/index.html" style="width:100%;height:600px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Next steps
 
