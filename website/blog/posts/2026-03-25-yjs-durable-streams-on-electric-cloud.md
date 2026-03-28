@@ -34,15 +34,11 @@ The provider handles document sync, server-side compaction, and awareness out of
 
 ## How it works
 
-`y-durable-streams` syncs documents over HTTP using the [Yjs Durable Streams Protocol](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md).
+Each document is backed by a durable stream — a persistent, append-only log. Every edit is appended to the stream, and all connected clients receive it in real time. When a new client joins, it doesn't replay the full history. Instead, it loads a **snapshot** — a compacted version of the document at a point in time — and subscribes for live updates from there. As documents grow, the server automatically compacts accumulated updates into new snapshots, so initial sync stays&nbsp;fast.
 
-**Initial sync** — the client requests `?offset=snapshot`. The server responds with a `307` redirect to the latest compacted snapshot — a stable, offset-addressed URL. The client loads the snapshot and reads the `Stream-Next-Offset` header to know where to resume. If no snapshot exists yet, the redirect points to `offset=-1` and the client reads all updates from the&nbsp;beginning.
+Presence — cursors, selections, user info — is handled through **awareness streams**. These are ephemeral: clients only receive the latest changes, and each stream has a built-in TTL that garbage-collects stale state from disconnected clients. A default awareness stream is created with every document, and you can create additional named ones for different&nbsp;purposes.
 
-**Live updates** — from the snapshot's offset, the client subscribes via long-polling or SSE. Local edits are POSTed to the same URL. All reads and writes use a binary&nbsp;protocol.
-
-**Awareness** — presence data (cursors, selections, user info) is delivered over the same document URL with `?awareness=...`. It's just a durable stream — clients subscribe at the tip with `offset=now`, so there's no history to replay. Awareness streams have a built-in TTL, so stale state from disconnected clients is pruned&nbsp;automatically.
-
-Snapshot URLs are immutable, so CDNs can cache and fan them out without hitting the durable streams server. As documents grow, the server automatically [compacts](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md#8-compaction) updates into a new snapshot — transparent to connected clients, fast for new&nbsp;ones.
+For the full details, see the [Yjs Durable Streams Protocol](https://github.com/durable-streams/durable-streams/blob/main/packages/y-durable-streams/YJS-PROTOCOL.md)&nbsp;specification.
 
 ## Demo
 
