@@ -3,7 +3,7 @@ title: 'Yjs CRDTs over HTTP on Durable Streams'
 description: >-
   y-durable-streams is a new open-protocol Yjs provider with built-in compaction, presence, and CDN caching built on Durable Streams.
 excerpt: >-
-  We've built y-durable-streams — a new Yjs provider on Durable Streams, an open HTTP protocol for persistent, resumable, real-time streams.
+  Sync Yjs documents over plain HTTP. y-durable-streams brings built-in compaction, real-time presence, and CDN caching to collaborative apps.
 authors: [balegas]
 image: /img/blog/yjs-durable-streams-on-electric-cloud/header.png
 tags: [durable-streams, cloud, release, sync, collaboration]
