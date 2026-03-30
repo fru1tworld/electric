@@ -1,9 +1,9 @@
 ---
 title: 'Yjs CRDTs over HTTP on Durable Streams'
 description: >-
-  Yjs sync over HTTP instead of WebSockets. y-durable-streams is a new open-protocol Yjs provider with built-in compaction, presence, and CDN caching. Now live on Electric Cloud.
+  y-durable-streams is a new open-protocol Yjs provider with built-in compaction, presence, and CDN caching built on Durable Streams.
 excerpt: >-
-  We've released y-durable-streams — a new Yjs provider that syncs collaborative documents over plain HTTP instead of WebSockets. Open protocol with built-in compaction, now live on Electric Cloud.
+  We've built y-durable-streams — a new Yjs provider on Durable Streams, an open HTTP protocol for persistent, resumable, real-time streams.
 authors: [balegas]
 image: /img/blog/yjs-durable-streams-on-electric-cloud/header.png
 tags: [durable-streams, cloud, release, sync, collaboration]
@@ -26,7 +26,7 @@ There is no standardized reference implementation if you want to implement this 
 
 ## Yjs on bare HTTP
 
-We've built [`y-durable-streams`](https://github.com/durable-streams/durable-streams/tree/main/packages/y-durable-streams) — a new Yjs provider on [Durable&nbsp;Streams](/primitives/durable-streams), our open HTTP protocol for persistent, resumable, real-time streams.
+We've built [`y-durable-streams`](https://github.com/durable-streams/durable-streams/tree/main/packages/y-durable-streams) — a new Yjs provider on [Durable&nbsp;Streams](/primitives/durable-streams), an open HTTP protocol for persistent, resumable, real-time streams.
 
 Instead of WebSocket relay servers, document updates flow through plain HTTP. Clients POST edits and subscribe for real-time updates via SSE or long-polling — no persistent connections, no sticky sessions. Because it's standard HTTP, it works with the infrastructure you already have: load balancers, reverse proxies, CDNs. Snapshots are cacheable at the edge, so fan-out scales without extra&nbsp;effort.
 
@@ -42,7 +42,7 @@ For the full details, see the [Yjs Durable Streams Protocol](https://github.com/
 
 ## Demo
 
-This demo runs live on Electric&nbsp;Cloud. Open it in multiple tabs, share the room link, or try it on your phone — all state syncs in real time over Durable&nbsp;Streams.
+A demo of `y-durable-streams` live on Electric&nbsp;Cloud. Game state is stored in a Yjs Y.Map — each grid cell is a CRDT entry with last-writer-wins conflict resolution. Player presence uses awareness streams. Open it in multiple tabs, share the room link, or try it on your&nbsp;phone.
 
 <iframe src="/demos/territory-wars/index.html" style="width:100%;height:500px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
