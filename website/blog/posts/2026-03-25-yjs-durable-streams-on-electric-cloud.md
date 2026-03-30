@@ -42,13 +42,13 @@ For the full details, see the [Yjs Durable Streams Protocol](https://github.com/
 
 ## Demo
 
-Multiplayer territory game running on Yjs Durable Streams on Electric&nbsp;Cloud. Claim cells, encircle areas, compete in real&nbsp;time.
+This demo runs live on Electric&nbsp;Cloud. Open it in multiple tabs or share the room link to play with others — all state syncs in real time over Durable&nbsp;Streams. Also works on&nbsp;mobile.
 
 <iframe src="/demos/territory-wars/index.html" style="width:100%;height:500px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
 ## Get started
 
-Create a Yjs document with awareness and point it at your&nbsp;endpoint:
+Here's how to set up a collaborative text editor. Create a Yjs document with awareness and point it at your&nbsp;endpoint:
 
 ```typescript
 import { YjsProvider } from '@durable-streams/y-durable-streams'
