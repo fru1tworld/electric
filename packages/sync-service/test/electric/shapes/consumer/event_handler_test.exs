@@ -334,6 +334,41 @@ defmodule Electric.Shapes.Consumer.EventHandlerTest do
              } = plan
     end
 
+    test "keeps the newest seen lsn when an older update arrives later" do
+      handler = new_handler()
+      dep_handle = dep_handle(handler)
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:materializer_changes, dep_handle, %{move_in: [{1, "1"}], move_out: []}}
+               )
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, {:pg_snapshot_known, {100, 300, []}})
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, global_last_seen_lsn(20))
+
+      assert {:ok, %Buffering{} = handler, _plan} =
+               EventHandler.handle_event(handler, global_last_seen_lsn(10))
+
+      assert {:ok, %Steady{views: views}, plan} =
+               EventHandler.handle_event(
+                 handler,
+                 {:query_move_in_complete, [child_insert("99", "1")], lsn(20)}
+               )
+
+      assert views[["$sublink", "0"]] == MapSet.new([1])
+
+      assert %Plan{
+               log_ops: [
+                 %LogOp.AppendControl{message: %{headers: %{event: "move-in"}}},
+                 %LogOp.AppendMoveInSnapshot{rows: [%Changes.NewRecord{record: %{"id" => "99"}}]}
+               ]
+             } = plan
+    end
+
     test "defers queued move outs until after splice and starts the next move in" do
       handler = new_handler()
       dep_handle = dep_handle(handler)

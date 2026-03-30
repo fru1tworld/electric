@@ -2061,6 +2061,78 @@ defmodule Electric.Shapes.ConsumerTest do
              ] = get_log_items_from_storage(LogOffset.last_before_real_offsets(), shape_storage)
     end
 
+    test "consumer replays the latest broadcast when subscribing for a move-in", ctx do
+      parent = self()
+
+      Repatch.patch(
+        Electric.Shapes.Consumer.Subqueries,
+        :query_move_in_async,
+        [mode: :shared],
+        fn _task_sup, _consumer_state, _buffering_state, consumer_pid ->
+          send(parent, {:query_requested, consumer_pid})
+          :ok
+        end
+      )
+
+      Support.TestUtils.activate_mocks_for_descendant_procs(Consumer)
+
+      {shape_handle, _} =
+        ShapeCache.get_or_create_shape_handle(@shape_with_subquery, ctx.stack_id)
+
+      :started = ShapeCache.await_snapshot_start(shape_handle, ctx.stack_id)
+
+      {:ok, shape} = Electric.Shapes.fetch_shape_by_handle(ctx.stack_id, shape_handle)
+      [dep_handle] = shape.shape_dependencies_handles
+
+      consumer_pid = Consumer.whereis(ctx.stack_id, shape_handle)
+      ref = Shapes.Consumer.register_for_changes(ctx.stack_id, shape_handle)
+
+      assert :ok = LsnTracker.broadcast_last_seen_lsn(ctx.stack_id, 100)
+
+      assert :ok =
+               Consumer.materializer_changes(consumer_pid, dep_handle, %{
+                 move_in: [{1, "1"}],
+                 move_out: []
+               })
+
+      assert_receive {:query_requested, ^consumer_pid}
+
+      send(consumer_pid, {:pg_snapshot_known, {100, 300, []}})
+
+      send(
+        consumer_pid,
+        {:query_move_in_complete,
+         [
+           %Electric.Shapes.Consumer.Subqueries.QueryRow{
+             key: ~s'"public"."test_table"/"1"',
+             json:
+               Jason.encode!(%{
+                 "key" => ~s'"public"."test_table"/"1"',
+                 "value" => %{"id" => "1", "value" => "old"},
+                 "headers" => %{
+                   "operation" => "insert",
+                   "relation" => ["public", "test_table"]
+                 }
+               })
+           }
+         ], Lsn.from_integer(100)}
+      )
+
+      assert_receive {^ref, :new_changes, _offset}, @receive_timeout
+
+      shape_storage = Storage.for_shape(shape_handle, ctx.storage)
+
+      assert [
+               %{"headers" => %{"event" => "move-in"}},
+               %{
+                 "headers" => %{"operation" => "insert"},
+                 "key" => ~s'"public"."test_table"/"1"',
+                 "value" => %{"id" => "1", "value" => "old"}
+               },
+               %{"headers" => %{"control" => "snapshot-end"}}
+             ] = get_log_items_from_storage(LogOffset.last_before_real_offsets(), shape_storage)
+    end
+
     test "consumer startup seeds the stack-scoped subquery index", ctx do
       alias Electric.Shapes.Filter.SubqueryIndex
 

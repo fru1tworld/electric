@@ -123,10 +123,11 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
 
   def handle_event(state, {:global_last_seen_lsn, lsn}) do
     lsn = Subqueries.normalize_global_lsn(lsn)
+    latest_seen_lsn = newer_lsn(state.latest_seen_lsn, lsn)
 
     state
-    |> Map.put(:latest_seen_lsn, lsn)
-    |> maybe_buffer_boundary_from_lsn(lsn)
+    |> Map.put(:latest_seen_lsn, latest_seen_lsn)
+    |> maybe_buffer_boundary_from_lsn(latest_seen_lsn)
     |> maybe_splice(nil)
   end
 
@@ -349,6 +350,15 @@ defmodule Electric.Shapes.Consumer.EventHandler.Subqueries.Buffering do
 
   defp maybe_buffer_boundary_from_seen_lsn(state) do
     maybe_buffer_boundary_from_lsn(state, state.latest_seen_lsn)
+  end
+
+  defp newer_lsn(nil, %Lsn{} = lsn), do: lsn
+
+  defp newer_lsn(%Lsn{} = current, %Lsn{} = candidate) do
+    case Lsn.compare(current, candidate) do
+      :lt -> candidate
+      _ -> current
+    end
   end
 
   defp apply_dependency_move(subquery_view, move_in_values, :move_in) do
