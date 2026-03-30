@@ -42,7 +42,7 @@ For the full details, see the [Yjs Durable Streams Protocol](https://github.com/
 
 ## Demo
 
-This demo runs live on Electric&nbsp;Cloud. Open it in multiple tabs or share the room link to play with others — all state syncs in real time over Durable&nbsp;Streams. Also works on&nbsp;mobile.
+This demo runs live on Electric&nbsp;Cloud. Open it in multiple tabs, share the room link, or try it on your phone — all state syncs in real time over Durable&nbsp;Streams.
 
 <iframe src="/demos/territory-wars/index.html" style="width:100%;height:500px;border:none" sandbox="allow-same-origin allow-scripts allow-popups" allow="clipboard-write"></iframe>
 
