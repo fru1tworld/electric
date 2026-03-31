@@ -37,7 +37,7 @@ For the full details, see the [Yjs Durable Streams Protocol](https://github.com/
 
 ## Demo
 
-Try [Territory Wars](/demos/territory-wars) — a multiplayer territory capture game running `y-durable-streams` live on Electric&nbsp;Cloud. Game state is stored in a Yjs Y.Map CRDT, and player presence uses awareness&nbsp;streams.
+Try [Territory Wars](/demos/territory-wars) — a multiplayer territory capture game running `y-durable-streams` live on Electric&nbsp;Cloud. The game board is a Yjs Y.Map where each cell is a last-writer-wins register. Players move to claim cells and enclose territory. Player presence is tracked via awareness streams. Game state is managed via [StreamDB](/blog/2026/03/26/stream-db).
 
 ## Get started
 
