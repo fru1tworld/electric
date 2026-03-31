@@ -2,7 +2,9 @@
   <div class="snapshot-sync-diagram">
     <!-- Section 1: Document Stream -->
     <div class="section">
-      <div class="section-label">Document Stream <span class="sublabel">(append-only log)</span></div>
+      <div class="section-label">
+        Document Stream <span class="sublabel">(append-only log)</span>
+      </div>
       <div class="stream-row">
         <div class="stream-cell">0</div>
         <div class="stream-cell">1</div>
