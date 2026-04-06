@@ -1,5 +1,11 @@
 # @core/sync-service
 
+## 1.5.1
+
+### Patch Changes
+
+- 25acc0e: Add read-only mode for seamless rolling deploys. Electric instances now serve existing shape data while waiting for the advisory lock, eliminating the HTTP outage window during rolling deploys.
+
 ## 1.5.0
 
 ### Minor Changes
